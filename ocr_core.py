@@ -308,13 +308,14 @@ _ITEM_START = set(":•·▪◦*«“\"–—")
 # Function words: a proper noun is never "corrected" into one of them, so a
 # capitalised OCR error may become one anywhere (« niveau 1a Chaquc » → « Chaque »).
 _FUNCTION_WORDS = {
-    "le", "la", "les", "l'", "un", "une", "des", "du", "de", "d'", "ce", "cet", "cette", "ces", "chaque",
+    "le", "la", "les", "un", "une", "des", "du", "de", "ce", "cet", "cette", "ces", "chaque",
     "il", "ils", "elle", "elles", "on", "nous", "vous", "en", "dans", "pour", "par", "au", "aux", "sur",
     "sous", "selon", "lors", "si", "tout", "tous", "toute", "toutes", "afin", "avant", "après", "entre",
     "avec", "sans", "pendant", "notamment", "son", "sa", "ses", "leur", "leurs", "cela", "ceci", "aucun",
-    "aucune", "dès", "depuis", "mais", "ou", "et", "the", "a", "an", "this", "these", "those", "in",
-    "for", "of", "to", "each", "all", "any",
+    "aucune", "dès", "depuis", "mais", "ou", "et",
 }
+# Titles before a person's name: the word after them is never changed.
+_TITLES = {"m", "mm", "mme", "mmes", "mlle", "mlles", "me", "dr", "pr", "prof", "mgr"}
 # One-letter French words that are not parts of identifiers (« à10 jours »).
 _ONE_LETTER_WORDS = {"à", "a", "y"}
 
@@ -346,7 +347,7 @@ def _starts_sentence(before):
     last = stripped[-1]
     if last in _ITEM_START or (last == "-" and (len(stripped) == 1 or stripped[-2].isspace())):
         return True
-    if last == ")" and re.search(r"(?:^|\s)\(?[^\W_]{1,3}\)$", stripped):  # « a) », « 1) », « (iv) »
+    if last == ")" and re.search(r"(?:^|\s)\(?(?:\d{1,3}|[a-z]|[ivxlc]{1,5})\)$", stripped):  # « a) », « 1) », « (iv) »
         return True
     if any(char.isdigit() for char in stripped.split()[-1]):  # after a number: « niveau 1b Les »
         return True
@@ -399,6 +400,12 @@ def _letter_budget(letters):
     return 2 + len(letters) // 8
 
 
+def _after_title(before):
+    """Does a word preceded by ``before`` follow a title (« M. », « Mme », « Dr »)?"""
+    match = re.search(r"([^\W\d_]+)\.?\s+$", before)
+    return bool(match) and match.group(1).casefold() in _TITLES
+
+
 def _word_count(page, word):
     """Occurrences of ``word`` as a whole word in ``page``."""
     return len(re.findall(rf"(?<![\w'’-]){re.escape(word)}(?![\w'’-])", page))
@@ -407,7 +414,8 @@ def _word_count(page, word):
 def _name_repair_allowed(names, new_tokens, page):
     """May capitalised words that look like proper nouns be corrected?
 
-    Yes into function words (« Lcs » → « Les »), or when every word of the
+    Never after a title (checked before).  Yes into a French function word
+    by one substituted letter (« Lcs » → « Les »), or when every word of the
     correction already appears in the page while the words it replaces
     appear only once (« Cornité » → « Comité »): an OCR error is unique, a
     real name repeats and its "correction" (Galland → Galant) is not in the
@@ -416,8 +424,10 @@ def _name_repair_allowed(names, new_tokens, page):
     new_words = [t[0] for t in new_tokens if t[1] == "word"]
     if not new_words:
         return False
-    if all(w.casefold() in _FUNCTION_WORDS for w in new_words):
-        return True
+    if len(names) == len(new_words) == 1 and new_words[0].casefold() in _FUNCTION_WORDS:
+        # One letter substituted, length kept: « Lcs » → « Les », not « Ott » → « Ou ».
+        old, new = names[0].casefold(), new_words[0].casefold()
+        return len(old) == len(new) and sum(a != b for a, b in zip(old, new)) == 1
     return all(_word_count(page, w) >= 1 for w in new_words) and all(_word_count(page, n) == 1 for n in names)
 
 
@@ -474,6 +484,10 @@ def _ocr_repair_problem(find, replace, unknown_words, page=None):
         names = [t[0] for t in find_tokens[i1:i2]
                  if t[1] == "word" and t[0][0].isupper() and not _is_protected(t[0])
                  and not _starts_sentence(context + find[:t[3]])]
+        titled = [t[0] for t in find_tokens[i1:i2]
+                  if t[1] == "word" and t[0][0].isupper() and _after_title(context + find[:t[3]])]
+        if titled:
+            return f"modifierait un nom propre ({titled[0]}, après un titre)"
         if names and not _name_repair_allowed(names, replace_tokens[j1:j2], page):
             return f"modifierait un nom propre ({names[0]})"
         problem = _group_problem(find_tokens[i1:i2], replace_tokens[j1:j2], unknown_words)

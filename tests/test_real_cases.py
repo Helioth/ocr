@@ -15,8 +15,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ocr_core  # noqa: E402
 
 UNKNOWN = {
+    'Auer',
     'Chaquc',
     'Cornité',
+    'Daus',
     'Dircctive',
     'Exercicc',
     'FINMA',
@@ -26,7 +28,9 @@ UNKNOWN = {
     'Lcs',
     'Obli',
     'Obli-gatoire',
+    'Ott',
     'Piguet',
+    'Rochat',
     'SaaS',
     'altérerlcs',
     'altérerles',
@@ -157,6 +161,13 @@ BAD = [
     ('les donnces ici', 'donnces', 'DONNÉES'),
     ("de l'intclligence ici", "l'intclligence", "l'Intelligence"),
     ('selon Prof. Galland ici', 'Galland', 'Galant'),
+    ('Le service de Piquet. M. Piguet est responsable', 'Piguet', 'Piquet'),
+    ("Rachat d'actions. M. Rochat signe", 'Rochat', 'Rachat'),
+    ('selon M. Daus le', 'Daus', 'Dans'),
+    ('selon Auer le texte', 'Auer', 'Aux'),
+    ('selon Ott le texte', 'Ott', 'Ou'),
+    ('la société (SA) Galland signe', 'Galland', 'Galant'),
+    ('selon Mme Galland ici. Galant', 'Galland', 'Galant'),
     ("valeurs mobilières Exercicc d'une influence", 'Exercicc', 'Exercice'),
 ]
 

@@ -1,10 +1,19 @@
 # Historique des versions — OCR
 
+## 1.0.4 — 19 décembre 2026
+
+Noms de personnes, suite au cinquième audit.
+
+- Un mot placé juste après un titre (M., Mme, Mlle, Dr, Pr, Prof., Me) n'est plus jamais modifié. En 1.0.3, les exceptions permettaient encore « M. Piguet » → « M. Piquet » (quand « Piquet » figurait ailleurs dans la page) ou « M. Daus » → « M. Dans ».
+- L'exception « mot grammatical » est restreinte aux mots français, avec une seule lettre remplacée et la longueur conservée (« Lcs » → « Les ») : des noms courts comme « Auer » ou « Ott » ne peuvent plus devenir « Aux » ou « Ou ».
+- « (SA) » ou « (CH) » ne sont plus pris pour des marqueurs de liste comme « a) » ou « 1) ».
+- Le test des cas réels compte 89 propositions (43 bonnes réparations, 46 modifications à refuser).
+
 ## 1.0.3 — 19 décembre 2026
 
 Noms propres, mots composés et casse, suite au quatrième audit.
 
-- La protection des noms propres (1.0.2) bloquait aussi la correction de mots ordinaires avec majuscule. Sur le document de test, 44 mots sur 101 étaient concernés : valeurs après « : », premier mot d'une phrase collée à son titre, éléments de liste. Comptent désormais comme débuts de phrase : la suite de « : », d'une puce, de « a) », d'un guillemet ou d'un nombre (« niveau 1b Les »). Un mot avec majuscule hors début de phrase peut être corrigé vers un mot grammatical (« Lcs » → « Les », « Chaquc » → « Chaque »), ou si le mot corrigé figure déjà ailleurs dans la page alors que le mot fautif n'y apparaît qu'une fois (« Cornité » → « Comité »). « M. Piguet », « Mme Galland » et « Prof. Galland » restent protégés.
+- La protection des noms propres (1.0.2) bloquait aussi la correction de mots ordinaires avec majuscule. Sur le document de test, 44 mots sur 101 étaient concernés : valeurs après « : », premier mot d'une phrase collée à son titre, éléments de liste. Comptent désormais comme débuts de phrase : la suite de « : », d'une puce, de « a) », d'un guillemet ou d'un nombre (« niveau 1b Les »). Un mot avec majuscule hors début de phrase peut être corrigé vers un mot grammatical (« Lcs » → « Les », « Chaquc » → « Chaque »), ou si le mot corrigé figure déjà ailleurs dans la page alors que le mot fautif n'y apparaît qu'une fois (« Cornité » → « Comité »). « M. Piguet », « Mme Galland » et « Prof. Galland » restent protégés contre les corrections ordinaires. Les deux exceptions pouvaient toutefois encore s'appliquer juste après un titre : c'est corrigé en 1.0.4.
 - Mots composés coupés en fin de ligne : « week- end » devient « week-end », jamais « weekend », car les dictionnaires connaissent la forme à trait d'union.
 - La casse d'une lettre conservée ne change plus : aucune majuscule ajoutée (« donnces » → « DONNÉES » refusé), et la première lettre d'un mot garde sa casse. Une majuscule parasite à l'intérieur d'un mot peut toujours redevenir minuscule (« dIrective » → « directive »).
 - Le test des cas réels compte 82 propositions (43 bonnes réparations, 39 modifications à refuser).
