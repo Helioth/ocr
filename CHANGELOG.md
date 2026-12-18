@@ -1,5 +1,15 @@
 # Historique des versions — OCR
 
+## 1.0.2 — 19 décembre 2026
+
+Corrections LLM : mots coupés en fin de ligne et noms propres, suite au troisième audit.
+
+- Les mots coupés par un trait d'union en fin de ligne (« obli- gatoire », « collabo- rateurs ») peuvent de nouveau être recollés, ce que la 1.0.1 refusait. Les lettres doivent rester identiques et le mot recollé doit exister : un vrai mot composé coupé en fin de ligne (« porte- parole ») est conservé.
+- Les noms propres sont protégés : un mot avec majuscule qui ne commence ni une phrase ni une ligne n'est jamais modifié (« M. Piguet » ne devient plus « M. Piquet », ni « Mme Galland » « Mme Galant »). Une majuscule après un numéro de titre (« 1.1Fondamcntaux ») compte comme un début de phrase.
+- Les apostrophes ne changent plus de style (’ et ' restent tels quels).
+- Réparations désormais acceptées : une espace manquante après un mot d'une lettre (« à10 jours »), un double « rn » lu pour « m » (« cornrnunication »), une espace manquante combinée à une faute (« 1.1Fondamcntaux » → « 1.1 Fondamentaux »).
+- Nouveau test : 65 propositions réelles (34 bonnes réparations, 31 modifications à refuser), jugées avec les réponses des vrais dictionnaires.
+
 ## 1.0.1 — 18 décembre 2026
 
 Corrections LLM encore plus sûres, suite au deuxième audit.

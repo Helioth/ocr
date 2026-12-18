@@ -295,6 +295,15 @@ _SPACE_BEFORE = set("([")
 # Stray marks that the OCR may produce inside a word (« intelli|gence »):
 # the only signs a correction may remove.
 _NOISE = set("|¦~^`\\")
+# Hyphens that may end a line in a hyphenated word (« obli- gatoire »).
+_HYPHENS = {"-", "‐", "\u00ad"}
+_APOSTROPHES = "'’"
+_SENTENCE_END = ".!?…"
+# Abbreviations after which a capital does not start a sentence (« M. Piguet »).
+_ABBREVIATIONS = {"mm", "mme", "mmes", "mlle", "mlles", "me", "dr", "pr", "st", "ste", "cf", "art", "al",
+                  "ch", "ex", "no", "env", "réf", "ref", "vol", "chap"}
+# One-letter French words that are not parts of identifiers (« à10 jours »).
+_ONE_LETTER_WORDS = {"à", "a", "y"}
 
 
 def words_of(text):
@@ -303,14 +312,28 @@ def words_of(text):
 
 
 def _tokens(value):
-    """``(tokens, trailing)``: tokens as ``(text, kind, whitespace_before)``."""
+    """``(tokens, trailing)``: tokens as ``(text, kind, whitespace_before, start)``."""
     tokens, position = [], 0
     for match in _TOKEN.finditer(value):
         text = match.group()
         kind = "word" if text[0].isalpha() else "number" if text[0].isdigit() else "sign"
-        tokens.append((text, kind, value[position:match.start()]))
+        tokens.append((text, kind, value[position:match.start()], match.start()))
         position = match.end()
     return tokens, value[position:]
+
+
+def _starts_sentence(before):
+    """Does a word preceded by the text ``before`` start a sentence or a line?"""
+    stripped = before.rstrip(" \t")
+    if not stripped or stripped.endswith("\n"):
+        return True
+    line = stripped.rsplit("\n", 1)[-1]
+    if re.fullmatch(r"[\d\s.()-]*\d[\d\s.()-]*", line):  # after a heading number: « 1.1 Fondamentaux »
+        return True
+    if stripped[-1] not in _SENTENCE_END:
+        return False
+    previous = re.search(r"([^\W\d_]+)$", stripped[:-1])
+    return not (previous and (len(previous.group(1)) == 1 or previous.group(1).casefold() in _ABBREVIATIONS))
 
 
 def _is_protected(word):
@@ -320,7 +343,9 @@ def _is_protected(word):
 
 def _is_identifier_part(token):
     """A single letter or an acronym next to a number: IPv6, B2B, ISO27001, A4."""
-    return token[1] == "word" and (len(token[0]) == 1 or _is_protected(token[0]))
+    if token[1] != "word":
+        return False
+    return (len(token[0]) == 1 and token[0] not in _ONE_LETTER_WORDS) or _is_protected(token[0])
 
 
 def _space_may_be_inserted(tokens, index):
@@ -354,15 +379,20 @@ def _letter_budget(letters):
     return 2 + len(letters) // 8
 
 
-def _ocr_repair_problem(find, replace, unknown_words):
+def _ocr_repair_problem(find, replace, unknown_words, context=""):
     """Why ``find`` → ``replace`` is not a plausible OCR repair, or None.
 
     The two strings are compared token by token (words, numbers, signs).
     Each changed group of tokens must replace OCR errors by correct words:
 
     * nothing may be only added or only removed (a word, a sign), and the
-      signs of the group stay the same (only stray marks such as « | » may
-      disappear): punctuation is never changed;
+      signs of the group stay the same, apostrophes included: punctuation is
+      never changed.  Only stray marks such as « | » may disappear, and the
+      hyphen of a word cut at a line end (« obli- gatoire » → « obligatoire »,
+      letters unchanged);
+    * a capitalised word that does not start a sentence or a line is taken
+      for a proper noun and never changed (« M. Piguet », « Mme Galland »);
+      ``context`` is the page text before ``find``;
     * with dictionaries (``unknown_words`` is the set of words they do not
       know): every changed word of ``find`` must be unknown - a correct word
       is never modified - and not an acronym; every word of the replacement
@@ -373,9 +403,9 @@ def _ocr_repair_problem(find, replace, unknown_words):
       at most one added or removed (« rnarché » → « marché »); when words are
       glued or split, letters may only be replaced, never added or removed -
       so no word can be slipped in or dropped;
-    * the spacing around a changed group is unchanged; between unchanged
-      tokens, it may only change by inserting one space where the OCR
-      typically drops it (« 1.1Fondamentaux », « art.12 », « tiers(parking) »).
+    * the spacing may only change inside a changed group (glued or split
+      words) and by inserting one space where the OCR typically drops it
+      (« 1.1Fondamentaux », « art.12 », « tiers(parking) »).
     """
     find_tokens, find_trailing = _tokens(find)
     replace_tokens, replace_trailing = _tokens(replace)
@@ -396,6 +426,11 @@ def _ocr_repair_problem(find, replace, unknown_words):
         if tag == "delete":
             return "supprime du texte"
         origin.update({j: ("changed", i1) for j in range(j1, j2)})
+        names = [t[0] for t in find_tokens[i1:i2]
+                 if t[1] == "word" and t[0][0].isupper() and not _is_protected(t[0])
+                 and not _starts_sentence(context + find[:t[3]])]
+        if names:
+            return f"modifierait un nom propre ({names[0]})"
         problem = _group_problem(find_tokens[i1:i2], replace_tokens[j1:j2], unknown_words)
         if problem:
             return problem
@@ -412,8 +447,11 @@ def _ocr_repair_problem(find, replace, unknown_words):
             if gap not in ("", " "):  # inside a group: words glued or split
                 return "espaces multiples ou tabulation"
             continue
-        # Edge of a changed group: the spacing with its neighbour is kept.
-        if gap != find_tokens[right_index][2]:
+        # Edge of a changed group: the spacing with its neighbour is kept,
+        # except for the usual missing space (« 1.1Fondamcntaux »).
+        original_gap = find_tokens[right_index][2]
+        if gap != original_gap and not (original_gap == "" and gap == " "
+                                        and _space_may_be_inserted(replace_tokens, j)):
             return "modifie les espaces autour de la correction"
     return None
 
@@ -426,12 +464,33 @@ def _group_problem(old, new, unknown_words):
         return "ne change que des signes ou des chiffres"
     if any(_is_protected(w) for w in old_words):
         return "modifierait un sigle, un mot en capitales ou un nom de marque"
-    old_signs = [t[0] for t in old if t[1] == "sign" and t[0] not in _NOISE]
+    line_end_hyphens = {
+        k for k, t in enumerate(old)
+        if t[0] in _HYPHENS and t[2] == "" and 0 < k < len(old) - 1 and old[k - 1][1] == "word"
+        and old[k + 1][1] == "word" and old[k + 1][2] == " " and old[k + 1][0][0].islower()
+    }
+    old_signs = [t[0] for k, t in enumerate(old)
+                 if t[1] == "sign" and t[0] not in _NOISE and k not in line_end_hyphens]
     new_signs = [t[0] for t in new if t[1] == "sign"]
     if old_signs != new_signs:
         return "ajoute, retire ou change de la ponctuation"
+    if [c for w in old_words for c in w if c in _APOSTROPHES] != \
+            [c for w in new_words for c in w if c in _APOSTROPHES]:
+        return "change une apostrophe"
     old_letters = "".join(t[0] for t in old if t[1] != "sign").casefold()
     new_letters = "".join(t[0] for t in new if t[1] != "sign").casefold()
+    if line_end_hyphens:
+        # A word cut at a line end: only the hyphen and the space go, the
+        # letters stay, and the dictionaries must know the joined word (the
+        # pieces may be words too: « collabo- rateurs »).  A real compound
+        # (« porte- parole ») stays, « porteparole » being unknown.
+        if old_letters != new_letters:
+            return "trait d'union de fin de ligne retiré avec d'autres changements"
+        if unknown_words is None:
+            return "ne change que la casse, la ponctuation ou les espaces (invérifiable sans dictionnaire)"
+        if any(w in unknown_words for w in new_words):
+            return "la correction contient un mot inconnu des dictionnaires"
+        return None
     if unknown_words is not None:
         if any(w not in unknown_words for w in old_words):
             return "modifierait un mot correct"
@@ -441,9 +500,12 @@ def _group_problem(old, new, unknown_words):
         return "ne change que la casse, la ponctuation ou les espaces (invérifiable sans dictionnaire)"
     budget = _letter_budget(old_letters)
     if len(old_words) == len(new_words):
-        if abs(len(old_letters) - len(new_letters)) > 1:
+        # « rn » read for « m » is the classic OCR confusion, possibly twice.
+        candidates = [c for c in {old_letters, old_letters.replace("rn", "m")}
+                      if abs(len(c) - len(new_letters)) <= 1]
+        if not candidates:
             return "ajoute ou retire plus d'une lettre"
-        if _edit_distance(old_letters, new_letters) > budget:
+        if min(_edit_distance(c, new_letters) for c in candidates) > budget:
             return "correction trop éloignée du texte reconnu"
     elif len(old_letters) != len(new_letters) or \
             sum(a != b for a, b in zip(old_letters, new_letters)) > budget:
@@ -483,7 +545,7 @@ def _rejection_reason(correction, text, corrected, seen_find, unknown_words):
         return "find commence ou finit au milieu d'un mot"
     if numeric_signature(find) != numeric_signature(replace):
         return "modifie des nombres"
-    return _ocr_repair_problem(find, replace, unknown_words)
+    return _ocr_repair_problem(find, replace, unknown_words, corrected[:corrected.find(find)])
 
 
 def apply_corrections(text, corrections, limit=MAX_CORRECTIONS, unknown_words=None):

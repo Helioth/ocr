@@ -184,7 +184,7 @@ class OcrPlausibilityTest(unittest.TestCase):
             ("ouverture", "ouverture."): "ajoute du texte",
             ("CONTRÔLES DE NIVEAU 1A", "Contrôles de Niveau 1A"): "capitales",
             ("2F", "2.F"): "ajoute du texte",
-            ("d'un", "d’un"): "mot correct",
+            ("d'un", "d’un"): "apostrophe",
             ("collaborateur", "collaborateurs"): "mot correct",
             ("Compliance", "de Conformité"): "mot correct",
             ("de la", "dela"): "mot correct",

@@ -1,0 +1,111 @@
+"""Corrections proposed by LLMs, judged with the real dictionaries.
+
+UNKNOWN is what enchant-2 (fr_CH ∩ en_US) answered for the words of these
+cases on 18-19 December 2026; it is frozen here so that the test does not
+depend on the installed dictionaries.  Each case is (page text, find,
+replace).  They come from real gemma3:4b runs and from the three audits.
+"""
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import ocr_core  # noqa: E402
+
+UNKNOWN = {'gatoirc', 'proprcs', 'SaaS', 'dIrective', 'comrnunication', 'cornmission', 'l’lA', 'Piguet', 'nformation', 'el', 'responsabIe', "d'ulilisalion", 'Galland', 'altérerles', 'rnesures', 'êlre', 'rnarché', 'porteparole', 'Fondamcntaux', 'intelli', 'gatoire', 'infonnation', 'FINMA', 'bligatoire', 'dela', 'altérerlcs', 'lorsquele', 'generale', 'intclligence', 'erjanvier', "l'intclligence", 'rêt', 'donnces', 'rateurs', 'IPv', 'cornrnunication', 'Lcs', "qu'ilest", 'confidentialitè', 'sécurit', 'collaborateurlui', 'inté', "l'entreprisc", 'gence', 'obli', "l'lA"}
+
+GOOD = [
+        ("de l'lA ici", "l'lA", "l'IA"),
+        ('une intclligence', 'intclligence', 'intelligence'),
+        ("d'altérerles prix", 'altérerles', 'altérer les'),
+        ('1.1Fondamentaux du', '1.1Fondamentaux', '1.1 Fondamentaux'),
+        ("de l'inté rêt", 'inté rêt', 'intérêt'),
+        ('des tiers(parking) ici', 'tiers(parking)', 'tiers (parking)'),
+        ('selon art.12 ici', 'art.12', 'art. 12'),
+        ('la dIrective', 'dIrective', 'directive'),
+        ('lui el moi', 'el', 'et'),
+        ('le rnarché', 'rnarché', 'marché'),
+        ('une intelli|gence', 'intelli|gence', 'intelligence'),
+        ("d'altérerlcs prix", 'altérerlcs', 'altérer les'),
+        ('est obli- gatoire ici', 'obli- gatoire', 'obligatoire'),
+        ('les collabo- rateurs ici', 'collabo- rateurs', 'collaborateurs'),
+        ('dans à10 jours', 'à10', 'à 10'),
+        ('la cornrnunication', 'cornrnunication', 'communication'),
+        ('1.1Fondamcntaux du', '1.1Fondamcntaux', '1.1 Fondamentaux'),
+        ("d'ulilisalion", "d'ulilisalion", "d'utilisation"),
+        ('lorsquele client', 'lorsquele', 'lorsque le'),
+        ('la comrnunication', 'comrnunication', 'communication'),
+        ('la cornmission', 'cornmission', 'commission'),
+        ("qu'ilest", "qu'ilest", "qu'il est"),
+        ("de l'entreprisc", "l'entreprisc", "l'entreprise"),
+        ('doit êlre', 'êlre', 'être'),
+        ('la confidentialitè des', 'confidentialitè', 'confidentialité'),
+        ('les donnces', 'donnces', 'données'),
+        ('les rnesures', 'rnesures', 'mesures'),
+        ('est responsabIe', 'responsabIe', 'responsable'),
+        ('une infonnation', 'infonnation', 'information'),
+        ('la generale', 'generale', 'générale'),
+        ('le 1erjanvier', '1erjanvier', '1er janvier'),
+        ('selon al.3 ici', 'al.3', 'al. 3'),
+        ('Lcs règles. Fin', 'Lcs', 'Les'),
+        ('contrat. Lcs règles', 'Lcs', 'Les'),
+]
+
+BAD = [
+        ('une ouverture si', 'ouverture', 'ouverture.'),
+        ('CONTRÔLES DE NIVEAU 1A', 'CONTRÔLES DE NIVEAU 1A', 'Contrôles de Niveau 1A'),
+        ('chaque collaborateur', 'collaborateur', 'collaborateurs'),
+        ('2F Risques', '2F', '2.F'),
+        ("d'un squeeze", "d'un", 'd’un'),
+        ('la Compliance ici', 'Compliance', 'de Conformité'),
+        ('de la fin', 'de la', 'dela'),
+        ('La FINMA exige que chaque collaborateur', 'FINMA exige que chaque collaborateur', 'FINMA exige que chaque collaborateurs'),
+        ("de l'intclligence artificielle", "l'intclligence artificielle", "l'intelligence humaine"),
+        ('la directive SaaS.', 'directive SaaS', 'SaaS policy'),
+        ('les risques: ici', 'risques:', 'risques :'),
+        ('une information utile', 'information', 'in formation'),
+        ('en SaaS ici', 'SaaS', 'Sas'),
+        ('la FINMA ici', 'FINMA', 'FINAL'),
+        ("l'information utile", 'nformation', 'formation'),
+        ('la sécurité', 'sécurit', 'sécu'),
+        ('est obligatoire', 'bligatoire', 'obligatoire'),
+        ('les fonds proprcs', 'proprcs', 'pas propres'),
+        ('le collaborateurlui dit', 'collaborateurlui', 'collaborateur'),
+        ('le collaborateurlui dit', 'collaborateurlui', 'collaborateur ne lui'),
+        ("de l'intclligence ici", "l'intclligence", "l'intelligence."),
+        ("de l'intclligence, donc", "l'intclligence,", "l'intelligence"),
+        ("de l'intclligence (voir)", "l'intclligence (voir)", "l'intelligence(voir)"),
+        ('en IPv6 ici', 'IPv6', 'IPv 6'),
+        ('norme ISO27001', 'ISO27001', 'ISO 27001'),
+        ('chaque collaborateur(s) ici', 'collaborateur(s)', 'collaborateur (s)'),
+        ('le rapport de M. Piguet ici', 'Piguet', 'Piquet'),
+        ('selon Mme Galland ici', 'Galland', 'Galant'),
+        ('de l’lA ici', 'l’lA', "l'IA"),
+        ('le porte- parole ici', 'porte- parole', 'porteparole'),
+        ('est obli- gatoirc ici', 'obli- gatoirc', 'obligatoire'),
+]
+
+
+class RealCasesTest(unittest.TestCase):
+    def check(self, text, find, replace):
+        return ocr_core.apply_corrections(text, [{"find": find, "replace": replace}], unknown_words=UNKNOWN)
+
+    def test_genuine_ocr_repairs_are_applied(self):
+        for text, find, replace in GOOD:
+            with self.subTest(find=find, replace=replace):
+                corrected, applied, rejected = self.check(text, find, replace)
+                self.assertEqual(len(applied), 1, rejected)
+                self.assertEqual(corrected, text.replace(find, replace, 1))
+
+    def test_edits_are_refused(self):
+        for text, find, replace in BAD:
+            with self.subTest(find=find, replace=replace):
+                corrected, applied, rejected = self.check(text, find, replace)
+                self.assertEqual((corrected, applied), (text, []))
+                self.assertTrue(rejected[0]["reason"])
+
+
+if __name__ == "__main__":
+    unittest.main()
