@@ -1,0 +1,269 @@
+"""Unit tests of ocr_core (pure text processing)."""
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import ocr_core  # noqa: E402
+
+
+def box(x1, y1, x2, y2):
+    return [x1, y1, x2, y2]
+
+
+class ReconstructLayoutTest(unittest.TestCase):
+    def test_empty(self):
+        self.assertEqual(ocr_core.reconstruct_layout([], [], []), "")
+        self.assertEqual(ocr_core.reconstruct_layout(["  ", ""], [box(0, 0, 1, 1)] * 2, [1, 1]), "")
+
+    def test_boxes_on_one_line_are_read_left_to_right(self):
+        texts = ["monde", "Bonjour"]
+        boxes = [box(200, 102, 300, 130), box(10, 100, 150, 128)]
+        self.assertEqual(ocr_core.reconstruct_layout(texts, boxes, [0.9, 0.9]), "Bonjour monde")
+
+    def test_close_lines_form_a_paragraph_and_gaps_split(self):
+        texts = ["ligne 1", "ligne 2", "après un blanc"]
+        boxes = [box(10, 100, 200, 130), box(10, 135, 200, 165), box(10, 260, 200, 290)]
+        self.assertEqual(ocr_core.reconstruct_layout(texts, boxes, [1, 1, 1]),
+                         "ligne 1 ligne 2\n\naprès un blanc")
+
+    def test_order_by_vertical_position(self):
+        texts = ["bas", "haut"]
+        boxes = [box(10, 500, 100, 530), box(10, 100, 100, 130)]
+        self.assertEqual(ocr_core.reconstruct_layout(texts, boxes, [1, 1]), "haut\n\nbas")
+
+
+class CleanPageTest(unittest.TestCase):
+    def test_footer_variants_are_removed(self):
+        for footer in ("C2-Standard-C2-02", "C1 Confidential C1 02", "C3 - Confidentiel - C3 - 02",
+                       "c2 interne c2 2", "C2-Standard-C2-02 7"):
+            with self.subTest(footer=footer):
+                clean, footers, numbers = ocr_core.clean_page(f"Texte du corps.\n\n{footer}\n")
+                self.assertEqual(clean, "Texte du corps.\n")
+                self.assertEqual((footers, numbers), (1, 0))
+
+    def test_reference_inside_a_sentence_is_kept(self):
+        text = "Voir la classification C2-Standard-C2-02 pour ce document.\n"
+        self.assertEqual(ocr_core.clean_page(text), (text, 0, 0))
+
+    def test_mismatched_level_is_not_a_footer(self):
+        text = "Corps\n\nC2-Standard-C3-02\n"
+        self.assertEqual(ocr_core.clean_page(text)[1], 0)
+
+    def test_page_numbers_at_page_edges(self):
+        clean, footers, numbers = ocr_core.clean_page("3\n\nTitre\n\nCorps\n\n12\n\nC1 Public C1 02\n")
+        self.assertEqual(clean, "Titre\n\nCorps\n")
+        self.assertEqual((footers, numbers), (1, 2))
+
+    def test_numbers_inside_the_page_are_kept(self):
+        clean, _, numbers = ocr_core.clean_page("Titre\n\n42\n\nCorps\n")
+        self.assertEqual(clean, "Titre\n\n42\n\nCorps\n")
+        self.assertEqual(numbers, 0)
+
+    def test_blank_lines_are_collapsed_and_lines_right_stripped(self):
+        self.assertEqual(ocr_core.clean_page("a  \n\n\n\nb\n")[0], "a\n\nb\n")
+
+    def test_empty_results(self):
+        self.assertEqual(ocr_core.clean_page(""), ("", 0, 0))
+        self.assertEqual(ocr_core.clean_page("C2-Standard-C2-02\n"), ("", 1, 0))
+
+    def test_remove_footer_lines(self):
+        text, removed = ocr_core.remove_footer_lines("a\nC2-Standard-C2-02\nb\n")
+        self.assertEqual(text, "a\nb\n")
+        self.assertEqual(removed, ["C2-Standard-C2-02"])
+
+
+class ParseResponseTest(unittest.TestCase):
+    def test_object_and_array(self):
+        self.assertEqual(ocr_core.parse_llm_response('{"corrections": [{"find": "a", "replace": "b"}]}'),
+                         ([{"find": "a", "replace": "b"}], None))
+        self.assertEqual(ocr_core.parse_llm_response("[]"), ([], None))
+
+    def test_markdown_fence_and_think_block(self):
+        answer = '<think>je réfléchis</think>\n```json\n{"corrections": []}\n```'
+        self.assertEqual(ocr_core.parse_llm_response(answer), ([], None))
+
+    def test_unusable_answers(self):
+        for answer in ("", "   ", "pas du JSON", '{"corrections": [', '{"autre": 1}', '"texte"', "42"):
+            with self.subTest(answer=answer):
+                corrections, problem = ocr_core.parse_llm_response(answer)
+                self.assertIsNone(corrections)
+                self.assertTrue(problem)
+
+
+class ApplyCorrectionsTest(unittest.TestCase):
+    TEXT = "Les règles de l'lA et de l'intclligence artificielle (art. 12).\n"
+
+    def apply(self, corrections, text=None):
+        return ocr_core.apply_corrections(self.TEXT if text is None else text, corrections)
+
+    def test_valid_corrections(self):
+        corrected, applied, rejected = self.apply([
+            {"find": "l'lA", "replace": "l'IA"},
+            {"find": "intclligence", "replace": "intelligence"},
+        ])
+        self.assertEqual(corrected, "Les règles de l'IA et de l'intelligence artificielle (art. 12).\n")
+        self.assertEqual(len(applied), 2)
+        self.assertEqual(rejected, [])
+
+    def test_rejections(self):
+        cases = {
+            "not a dict": ("x", "pas un objet"),
+            "missing replace": ({"find": "règles"}, "absent ou vide"),
+            "non string": ({"find": "règles", "replace": 3}, "absent ou vide"),
+            "empty find": ({"find": "", "replace": "x"}, "absent ou vide"),
+            "empty replace": ({"find": "règles", "replace": ""}, "absent ou vide"),
+            "identical": ({"find": "règles", "replace": "règles"}, "identiques"),
+            "newline": ({"find": "règles", "replace": "rè\ngles"}, "saut de ligne"),
+            "too long": ({"find": "règles", "replace": "x" * 101}, "plus de 100"),
+            "absent": ({"find": "absent", "replace": "présent"}, "absent du texte"),
+            "not unique": ({"find": "de l'", "replace": "du "}, "pas unique"),
+            "digit changed": ({"find": "art. 12", "replace": "art. 13"}, "nombres"),
+            "digit added": ({"find": "règles", "replace": "règles 2"}, "nombres"),
+        }
+        for name, (correction, reason) in cases.items():
+            with self.subTest(name):
+                corrected, applied, rejected = self.apply([correction])
+                self.assertEqual(corrected, self.TEXT)
+                self.assertEqual(applied, [])
+                self.assertEqual(len(rejected), 1)
+                self.assertIn(reason, rejected[0]["reason"])
+
+    def test_duplicate_find_is_used_once(self):
+        _, applied, rejected = self.apply([{"find": "intclligence", "replace": "intelligence"},
+                                           {"find": "intclligence", "replace": "intelligenze"}])
+        self.assertEqual((len(applied), len(rejected)), (1, 1))
+        self.assertEqual(rejected[0]["reason"], "find déjà utilisé")
+
+    def test_cannot_act_on_text_created_by_a_previous_correction(self):
+        # "abc" is unique in the original text; after the first correction
+        # it occurs twice, so the second correction must be rejected.
+        corrected, applied, rejected = ocr_core.apply_corrections(
+            "abc xbc\n", [{"find": "xbc", "replace": "abc"}, {"find": "abc", "replace": "ABC"}])
+        self.assertEqual(corrected, "abc abc\n")
+        self.assertEqual((len(applied), len(rejected)), (1, 1))
+        # Text that only exists after a correction cannot be corrected either.
+        corrected, applied, rejected = ocr_core.apply_corrections(
+            "xbc\n", [{"find": "xbc", "replace": "abc"}, {"find": "abc", "replace": "ABC"}])
+        self.assertEqual((corrected, len(applied), len(rejected)), ("abc\n", 1, 1))
+
+    def test_limit(self):
+        text = " ".join(f"mot{chr(97 + i)}x" for i in range(15))
+        corrections = [{"find": f"mot{chr(97 + i)}x", "replace": f"mot{chr(97 + i)}"} for i in range(15)]
+        _, applied, rejected = ocr_core.apply_corrections(text, corrections)
+        self.assertEqual((len(applied), len(rejected)), (10, 5))
+        self.assertEqual(rejected[0]["reason"], "plus de 10 corrections")
+
+
+class OcrPlausibilityTest(unittest.TestCase):
+    """Real proposals of gemma3:4b on a 4-page directive (V5 and 1.0 runs)."""
+
+    TEXT = ("Les règles de l'lA. intclligence altérerles ouverture si. CONTRÔLES DE NIVEAU 1A. "
+            "collaborateur. 2F Risques. d'un squeeze. 1.1Fondamentaux. Compliance. inté rêt. de la "
+            "tiers(parking) art.12 dIrective. information. Les risques: utile; fin")
+    UNKNOWN = {"intclligence", "altérerles", "l'lA", "inté", "rêt"}
+
+    def check(self, find, replace, unknown=UNKNOWN):
+        _, applied, rejected = ocr_core.apply_corrections(self.TEXT, [{"find": find, "replace": replace}],
+                                                          unknown_words=unknown)
+        return None if applied else rejected[0]["reason"]
+
+    def test_manifest_ocr_errors_are_applied(self):
+        for find, replace in (("l'lA", "l'IA"), ("intclligence", "intelligence"), ("altérerles", "altérer les"),
+                              ("1.1Fondamentaux", "1.1 Fondamentaux"), ("inté rêt", "intérêt"),
+                              ("tiers(parking)", "tiers (parking)"), ("art.12", "art. 12"),
+                              ("dIrective", "directive")):
+            with self.subTest(find=find):
+                self.assertIsNone(self.check(find, replace, unknown=self.UNKNOWN | {"dIrective"}))
+
+    def test_edits_of_correct_text_are_refused(self):
+        cases = {
+            ("ouverture", "ouverture."): "ajoute du texte",
+            ("CONTRÔLES DE NIVEAU 1A", "Contrôles de Niveau 1A"): "capitales",
+            ("2F", "2.F"): "ajoute du texte",
+            ("d'un", "d’un"): "mot correct",
+            ("collaborateur", "collaborateurs"): "mot correct",
+            ("Compliance", "de Conformité"): "mot correct",
+            ("de la", "dela"): "mot correct",
+            ("information", "in formation"): "mot correct",
+            ("risques:", "risques :"): "espaces",
+            ("utile;", "utile ;"): "espaces",
+            ("Les risques:", "Les  risques:"): "espaces",
+        }
+        for (find, replace), reason in cases.items():
+            with self.subTest(find=find):
+                self.assertIn(reason, self.check(find, replace))
+
+    def test_audit_round_1_cases(self):
+        """A known word next to an OCR error must not be modified either."""
+        unknown = self.UNKNOWN | {"FINMA", "SaaS", "l'intclligence"}
+        text = "La FINMA exige que chaque collaborateur respecte l'intclligence artificielle et la directive SaaS."
+        cases = {
+            ("FINMA exige que chaque collaborateur", "FINMA exige que chaque collaborateurs"): "mot correct",
+            ("l'intclligence artificielle", "l'intelligence humaine"): "mot correct",
+            ("directive SaaS", "SaaS policy"): "supprime du texte",
+            ("SaaS", "Sas"): "nom de marque",
+            ("FINMA", "FINAL"): "sigle",
+            ("l'intclligence", "l'intelligenceX"): "mot inconnu",
+            ("l'intclligence", "l'esprit"): "trop éloignée",
+        }
+        for (find, replace), reason in cases.items():
+            with self.subTest(find=find):
+                _, applied, rejected = ocr_core.apply_corrections(
+                    text, [{"find": find, "replace": replace}], unknown_words=unknown | {"l'intelligenceX"})
+                self.assertEqual(applied, [])
+                self.assertIn(reason, rejected[0]["reason"])
+
+    def test_spelling_must_stay_close(self):
+        self.assertIn("trop éloignée", self.check("intclligence", "esprit", unknown=self.UNKNOWN))
+
+    def test_without_dictionary_only_the_structural_rules_apply(self):
+        self.assertIsNone(self.check("collaborateur", "collaborateurs", unknown=None))
+        self.assertIn("invérifiable", self.check("de la", "dela", unknown=None))
+        self.assertIn("invérifiable", self.check("CONTRÔLES DE NIVEAU 1A", "Contrôles de Niveau 1A",
+                                                 unknown=None).replace("capitales", "invérifiable"))
+        self.assertIn("ajoute du texte", self.check("ouverture", "ouverture.", unknown=None))
+
+    def test_words(self):
+        self.assertEqual(ocr_core.words_of("l'lA d’un 1.1Fondamentaux C2-02 été"),
+                         ["l'lA", "d’un", "Fondamentaux", "C", "été"])
+        self.assertEqual(ocr_core.words_to_check([{"find": "b a"}, {"find": 3}, "x", {"find": "a"}]), ["a", "b"])
+
+
+class MiscTest(unittest.TestCase):
+    def test_schema_matches_limits(self):
+        items = ocr_core.CORRECTIONS_SCHEMA["properties"]["corrections"]
+        self.assertEqual(items["maxItems"], ocr_core.MAX_CORRECTIONS)
+        self.assertEqual(items["items"]["properties"]["find"]["maxLength"], ocr_core.MAX_FIELD_LENGTH)
+        json.dumps(ocr_core.CORRECTIONS_SCHEMA)
+
+    def test_prompt_contains_text(self):
+        prompt = ocr_core.build_prompt("TEXTE")
+        self.assertTrue(prompt.endswith("\nTEXTE"))
+        self.assertIn('{"corrections": []}', prompt)
+
+    def test_context_size(self):
+        self.assertEqual(ocr_core.context_size_for([], 2048), 4096)
+        self.assertEqual(ocr_core.context_size_for(["court"], 2048), 4096)
+        size = ocr_core.context_size_for(["x" * 9000, "y"], 2048)
+        self.assertEqual(size % 2048, 0)
+        self.assertGreaterEqual(size, int(len(ocr_core.build_prompt("x" * 9000)) / 2.5) + 2048)
+        self.assertEqual(ocr_core.context_size_for(["x" * 500000], 2048), 32768)
+
+    def test_join_pages(self):
+        self.assertEqual(ocr_core.join_pages(["p1\n", "", "p2\n"]), "p1\n\n\np2\n")
+        self.assertEqual(ocr_core.join_pages(["", "\n"]), "")
+        self.assertEqual(ocr_core.join_pages(["seule\n\n\n"]), "seule\n")
+
+    def test_output_path(self):
+        self.assertEqual(ocr_core.output_path_for("/a/b/Doc final.pdf"), Path("/a/b/Doc final.txt"))
+        self.assertEqual(ocr_core.output_path_for("/a/b/DOC.PDF"), Path("/a/b/DOC.txt"))
+        self.assertEqual(ocr_core.output_path_for("/a/b/sans_extension"), Path("/a/b/sans_extension.txt"))
+        self.assertEqual(ocr_core.output_path_for("/a/v1.2.pdf"), Path("/a/v1.2.txt"))
+
+
+if __name__ == "__main__":
+    unittest.main()

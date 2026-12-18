@@ -1,0 +1,511 @@
+"""Pure text processing for the OCR pipeline (standard library only).
+
+Everything here is deterministic and free of I/O so that it can be unit
+tested with the system Python, without PaddleOCR, Ollama or GTK.
+
+The algorithms of ``reconstruct_layout`` and ``clean_page`` are those of the
+original ``ocr_script.sh`` (V5); they are kept byte-for-byte compatible so
+that a document produces the same raw and cleaned text as before.
+"""
+
+import difflib
+import json
+import re
+import statistics
+from pathlib import Path
+
+MAX_CORRECTIONS = 10
+MAX_FIELD_LENGTH = 100
+
+# ---------------------------------------------------------------------------
+# Layout reconstruction (PaddleOCR boxes -> lines -> paragraphs)
+# ---------------------------------------------------------------------------
+
+
+def _box_geometry(box):
+    x1, y1, x2, y2 = [float(v) for v in box]
+    return {
+        "x1": x1, "y1": y1, "x2": x2, "y2": y2,
+        "cx": (x1 + x2) / 2, "cy": (y1 + y2) / 2,
+        "height": max(1.0, y2 - y1), "width": max(1.0, x2 - x1),
+    }
+
+
+def reconstruct_layout(texts, boxes, scores):
+    """Group recognised text boxes into lines, then lines into paragraphs.
+
+    Boxes whose vertical centres are close (relative to the median box
+    height) form a line, read left to right.  A vertical gap larger than
+    0.75 median heights starts a new paragraph.  Paragraphs are separated by
+    one blank line.  Returns "" when nothing was recognised.
+    """
+    items = []
+    for text, box, score in zip(texts, boxes, scores):
+        text = str(text).strip()
+        if not text:
+            continue
+        geometry = _box_geometry(box)
+        geometry["text"] = text
+        geometry["score"] = float(score)
+        items.append(geometry)
+    if not items:
+        return ""
+
+    items.sort(key=lambda x: (x["cy"], x["x1"]))
+    median_height = statistics.median(x["height"] for x in items)
+    lines = []
+    for item in items:
+        best_line = None
+        best_distance = None
+        tolerance = max(median_height * 0.45, item["height"] * 0.45)
+        for line in lines:
+            line_cy = statistics.mean(x["cy"] for x in line)
+            distance = abs(item["cy"] - line_cy)
+            if distance <= tolerance and (best_distance is None or distance < best_distance):
+                best_line = line
+                best_distance = distance
+        if best_line is None:
+            lines.append([item])
+        else:
+            best_line.append(item)
+
+    for line in lines:
+        line.sort(key=lambda x: x["x1"])
+    lines.sort(key=lambda line: statistics.mean(x["cy"] for x in line))
+    output_lines = [" ".join(item["text"] for item in line).strip() for line in lines]
+
+    paragraphs = []
+    current = []
+    for i, line in enumerate(lines):
+        current.append(output_lines[i])
+        if i == len(lines) - 1:
+            paragraphs.append(current)
+            break
+        current_bottom = max(x["y2"] for x in line)
+        next_top = min(x["y1"] for x in lines[i + 1])
+        if next_top - current_bottom > median_height * 0.75:
+            paragraphs.append(current)
+            current = []
+
+    result = []
+    for paragraph in paragraphs:
+        paragraph = [x.strip() for x in paragraph if x.strip()]
+        if paragraph:
+            result.append(" ".join(paragraph))
+    return "\n\n".join(result)
+
+
+# ---------------------------------------------------------------------------
+# Mechanical cleaning: classification footers and page numbers
+# ---------------------------------------------------------------------------
+
+# Footer reference: Cn + any textual label + Cn + 02, e.g.
+# "C2-Standard-C2-02", "C1 Confidential C1 02", "C3-Confidentiel-C3-02".
+# The label must contain a letter and the WHOLE line must match, so a
+# sentence that merely quotes such a reference is never removed.
+FOOTER_PATTERN = re.compile(
+    r"^\s*C\s*([1-9])[\s\-–—:|]*"
+    r"(?=[A-Za-zÀ-ÖØ-öø-ÿ])"
+    r"[A-Za-zÀ-ÖØ-öø-ÿ0-9 .,'’()/&_\-–—:|]{1,60}?"
+    r"[\s\-–—:|]*C\s*\1[\s\-–—:|]*0?2"
+    r"(?:\s+\d{1,3})?\s*$",
+    re.IGNORECASE,
+)
+
+
+def is_footer(line):
+    return FOOTER_PATTERN.fullmatch(line.strip()) is not None
+
+
+def _collapse_blank_lines(lines):
+    result = []
+    previous_blank = False
+    for line in lines:
+        if not line.strip():
+            if not previous_blank:
+                result.append("")
+            previous_blank = True
+        else:
+            previous_blank = False
+            result.append(line.rstrip())
+    return "\n".join(result).strip()
+
+
+def clean_page(text):
+    """Remove footer references and a page number at the top/bottom of a page.
+
+    Returns ``(clean_text, footers_removed, page_numbers_removed)``.
+    ``clean_text`` ends with a newline, or is "" if nothing is left.
+    """
+    lines = text.splitlines()
+    footer_indices = {i for i, line in enumerate(lines) if is_footer(line)}
+
+    # Page edges are computed after the footers are excluded, so that a page
+    # number printed just above a footer is also recognised.
+    remaining = [i for i, line in enumerate(lines) if i not in footer_indices and line.strip()]
+    boundary = {remaining[0], remaining[-1]} if remaining else set()
+
+    kept = []
+    page_numbers = 0
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if i in footer_indices:
+            continue
+        if not stripped:
+            kept.append("")
+            continue
+        if i in boundary and re.fullmatch(r"\d{1,3}", stripped):
+            page_numbers += 1
+            continue
+        kept.append(line)
+
+    result = _collapse_blank_lines(kept)
+    return (result + "\n" if result else ""), len(footer_indices), page_numbers
+
+
+def remove_footer_lines(text):
+    """Drop whole-line footer references (final safety pass).
+
+    Returns ``(text, removed_lines)`` where ``removed_lines`` lists the
+    removed lines.  The text is otherwise unchanged.
+    """
+    kept, removed = [], []
+    for line in text.split("\n"):
+        (removed if is_footer(line) else kept).append(line)
+    return "\n".join(kept), removed
+
+
+# ---------------------------------------------------------------------------
+# LLM corrections
+# ---------------------------------------------------------------------------
+
+CORRECTIONS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "corrections": {
+            "type": "array",
+            "maxItems": MAX_CORRECTIONS,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "find": {"type": "string", "maxLength": MAX_FIELD_LENGTH},
+                    "replace": {"type": "string", "maxLength": MAX_FIELD_LENGTH},
+                },
+                "required": ["find", "replace"],
+            },
+        },
+    },
+    "required": ["corrections"],
+}
+
+PROMPT_HEADER = """\
+Tu es un correcteur OCR extrêmement conservateur.
+Tu analyses un document professionnel de Risk & Compliance.
+Le texte peut contenir du français, de l'anglais ou d'autres langues.
+Identifie la langue à partir du contexte local.
+Ne traduis jamais et ne reformule jamais le texte.
+
+Le texte fourni est la SOURCE DE VÉRITÉ.
+Identifie uniquement les erreurs OCR manifestes et pratiquement certaines.
+
+Exemples acceptables :
+"l'lA" → "l'IA"
+"1.1Fondamentaux" → "1.1 Fondamentaux"
+"intclligence" → "intelligence"
+
+N'effectue jamais les opérations suivantes :
+- reformuler ou améliorer le style ;
+- modifier la ponctuation, la typographie ou les espaces
+  pour simplement uniformiser le document ;
+- traduire ou modifier la langue ;
+- modifier des nombres, dates, montants, noms, références,
+  identifiants ou citations réglementaires ;
+- remplacer un mot parce qu'un autre semble plus élégant ;
+- proposer une correction dont "find" et "replace" sont identiques ;
+- répéter une correction ou réutiliser le même "find".
+
+Réponds UNIQUEMENT avec un objet JSON valide :
+{"corrections": [{"find": "texte exact présent", "replace": "correction locale"}]}
+Si aucune correction n'est nécessaire, réponds exactement : {"corrections": []}
+
+Règles impératives :
+- "find" doit être exactement présent dans le texte et apparaître
+  une seule fois dans le texte d'origine ;
+- aucune nouvelle ligne dans "find" ou "replace" ;
+- correction locale uniquement, jamais une phrase entière ;
+- maximum 100 caractères dans chaque champ ;
+- maximum 10 corrections au total ;
+- chaque correction doit réparer une erreur OCR manifeste ;
+- ne modifie jamais les chiffres ;
+- ne retourne aucune explication ni Markdown.
+
+Texte à analyser :
+"""
+
+
+def build_prompt(text):
+    return PROMPT_HEADER + "\n" + text
+
+
+_THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+
+
+def parse_llm_response(response_text):
+    """Extract the list of corrections from a model answer.
+
+    Accepts ``{"corrections": [...]}`` (the requested format) or a bare JSON
+    array, optionally wrapped in a Markdown code fence and/or preceded by a
+    ``<think>...</think>`` block.  Returns ``(corrections, problem)``:
+    a list (possibly empty) and ``None``, or ``None`` and a short French
+    description of why the answer could not be used.
+    """
+    text = _THINK_BLOCK.sub("", response_text or "").strip()
+    if not text:
+        return None, "réponse vide"
+    if text.startswith("```"):
+        lines = text.splitlines()[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as exc:
+        return None, f"JSON invalide ou tronqué ({exc.msg}, position {exc.pos})"
+    if isinstance(parsed, dict):
+        parsed = parsed.get("corrections")
+    if not isinstance(parsed, list):
+        return None, "le JSON ne contient pas de liste de corrections"
+    return parsed, None
+
+
+def numeric_signature(value):
+    """Sequence of numbers in ``value`` (digits, with . or , separators)."""
+    return re.findall(r"\d+(?:[.,]\d+)*", value)
+
+
+_WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*")
+# A token is a word (letters, with inner apostrophes: « l'IA », « d’un »),
+# a run of digits, or any other single visible character.
+_TOKEN = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*|\d+|\S")
+# A space may be inserted after these characters when a word or a number
+# follows (« art.12 » → « art. 12 », « fin.Début »)...
+_SPACE_AFTER = set(".,;:!?)]")
+# ...and before these ones, after a word or a number (« tiers(parking) »).
+_SPACE_BEFORE = set("([")
+MIN_SIMILARITY = 0.6
+
+
+def words_of(text):
+    """Words of ``text`` (letters, with inner apostrophes: « l'IA », « d’un »)."""
+    return _WORD.findall(text)
+
+
+def _tokens(value):
+    """``(tokens, trailing)``: tokens as ``(text, kind, whitespace_before)``."""
+    tokens, position = [], 0
+    for match in _TOKEN.finditer(value):
+        text = match.group()
+        kind = "word" if text[0].isalpha() else "number" if text[0].isdigit() else "sign"
+        tokens.append((text, kind, value[position:match.start()]))
+        position = match.end()
+    return tokens, value[position:]
+
+
+def _space_may_be_inserted(left, right):
+    """OCR often drops a space between a number and a word, or after a sign."""
+    kinds = {left[1], right[1]}
+    if kinds == {"word", "number"}:
+        return True
+    if left[0] in _SPACE_AFTER and right[1] in ("word", "number"):
+        return True
+    return left[1] in ("word", "number") and right[0] in _SPACE_BEFORE
+
+
+def _is_protected(word):
+    """Acronyms and brand names (two capitals or more: FINMA, SaaS) are never changed."""
+    return sum(1 for char in word if char.isupper()) >= 2
+
+
+def _similarity(first, second):
+    return difflib.SequenceMatcher(None, first.casefold(), second.casefold(), autojunk=False).ratio()
+
+
+def _ocr_repair_problem(find, replace, unknown_words):
+    """Why ``find`` → ``replace`` is not a plausible OCR repair, or None.
+
+    The two strings are compared token by token (words, numbers, signs).
+    Each changed group of tokens must replace OCR errors by correct words:
+
+    * nothing may be only added or only removed (a word, a sign);
+    * with dictionaries (``unknown_words`` is the set of words they do not
+      know): every changed word of ``find`` must be unknown - a correct word
+      is never modified - and not an acronym; every word of the replacement
+      must be known;  without dictionaries, only changes of letters are
+      accepted (case, punctuation, gluing or splitting words are refused);
+    * the replacement must be spelt like what it replaces (similarity of at
+      least 60 %, gluing or splitting words included: « altérerles »);
+    * between unchanged tokens, the spacing may only change by inserting one
+      space where the OCR typically drops it (« 1.1Fondamentaux »).
+    """
+    find_tokens, find_trailing = _tokens(find)
+    replace_tokens, replace_trailing = _tokens(replace)
+    if not find_tokens or not replace_tokens:
+        return "texte vide"
+    if find_tokens[0][2] != replace_tokens[0][2] or find_trailing != replace_trailing:
+        return "modifie les espaces au bord du texte"
+    matcher = difflib.SequenceMatcher(None, [t[0] for t in find_tokens], [t[0] for t in replace_tokens],
+                                      autojunk=False)
+    counterpart = {}  # replace token index -> find token index, unchanged tokens
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            counterpart.update({j: i1 + (j - j1) for j in range(j1, j2)})
+            continue
+        if tag == "insert":
+            return "ajoute du texte"
+        if tag == "delete":
+            return "supprime du texte"
+        old, new = find_tokens[i1:i2], replace_tokens[j1:j2]
+        old_words = [t[0] for t in old if t[1] == "word"]
+        new_words = [t[0] for t in new if t[1] == "word"]
+        old_text, new_text = "".join(t[0] for t in old), "".join(t[0] for t in new)
+        if not old_words:
+            return "ne change que des signes ou des chiffres"
+        if any(_is_protected(w) for w in old_words):
+            return "modifierait un sigle, un mot en capitales ou un nom de marque"
+        if unknown_words is not None:
+            if any(w not in unknown_words for w in old_words):
+                return "modifierait un mot correct"
+            if any(w in unknown_words for w in new_words):
+                return "la correction contient un mot inconnu des dictionnaires"
+        elif "".join(c for c in old_text if c.isalnum()).casefold() == \
+                "".join(c for c in new_text if c.isalnum()).casefold():
+            return "ne change que la casse, la ponctuation ou les espaces (invérifiable sans dictionnaire)"
+        if _similarity(old_text, new_text) < MIN_SIMILARITY:
+            return "correction trop éloignée du texte reconnu"
+    for j in range(1, len(replace_tokens)):
+        left, right = replace_tokens[j - 1], replace_tokens[j]
+        gap = right[2]
+        if j - 1 in counterpart and j in counterpart and counterpart[j] == counterpart[j - 1] + 1:
+            original_gap = find_tokens[counterpart[j]][2]
+            if gap == original_gap or (original_gap == "" and gap == " " and _space_may_be_inserted(left, right)):
+                continue
+            return "modifie les espaces ou la typographie"
+        if gap not in ("", " "):
+            return "espaces multiples ou tabulation"
+    return None
+
+
+def _rejection_reason(correction, text, corrected, seen_find, unknown_words):
+    """Why a proposed correction must not be applied, or None if it is safe."""
+    if not isinstance(correction, dict):
+        return "pas un objet {find, replace}"
+    find, replace = correction.get("find"), correction.get("replace")
+    if not isinstance(find, str) or not isinstance(replace, str) or not find or not replace:
+        return "champ find ou replace absent ou vide"
+    if find == replace:
+        return "find et replace identiques"
+    if any(c in s for s in (find, replace) for c in "\r\n"):
+        return "saut de ligne"
+    if len(find) > MAX_FIELD_LENGTH or len(replace) > MAX_FIELD_LENGTH:
+        return f"plus de {MAX_FIELD_LENGTH} caractères"
+    if find in seen_find:
+        return "find déjà utilisé"
+    occurrences = text.count(find)
+    if occurrences == 0:
+        return "find absent du texte"
+    if occurrences > 1 or corrected.count(find) != 1:
+        return "find pas unique dans la page"
+    if numeric_signature(find) != numeric_signature(replace):
+        return "modifie des nombres"
+    return _ocr_repair_problem(find, replace, unknown_words)
+
+
+def apply_corrections(text, corrections, limit=MAX_CORRECTIONS, unknown_words=None):
+    """Apply the safe subset of LLM corrections to ``text``.
+
+    A correction is applied only if all of the following hold:
+
+    * ``find`` and ``replace`` are non-empty strings, different, without
+      line breaks and at most 100 characters; ``find`` was not already used;
+    * ``find`` occurs exactly once both in the original text and in the text
+      corrected so far (a correction never acts on text produced by another);
+    * no number is added, removed or changed;
+    * it is a plausible OCR repair and not an edit (see
+      ``_ocr_repair_problem``): only words unknown to the dictionaries
+      (``unknown_words``, the manifest OCR errors such as « intclligence »)
+      are replaced, by correct words spelt alike.  ``unknown_words=None``
+      means that no dictionary is available: the structural rules still
+      apply, but a correct word may then be replaced.
+
+    At most ``limit`` corrections are applied.  Returns
+    ``(corrected_text, applied, rejected)``: ``applied`` lists the
+    ``{"find", "replace"}`` dicts applied, ``rejected`` the other proposals
+    as ``{"find", "replace", "reason"}`` (find/replace as received).
+    """
+    corrected = text
+    applied, rejected = [], []
+    seen_find = set()
+    for correction in corrections:
+        reason = (f"plus de {limit} corrections" if len(applied) >= limit
+                  else _rejection_reason(correction, text, corrected, seen_find, unknown_words))
+        if reason:
+            item = correction if isinstance(correction, dict) else {}
+            rejected.append({"find": item.get("find"), "replace": item.get("replace"), "reason": reason})
+            continue
+        find, replace = correction["find"], correction["replace"]
+        corrected = corrected.replace(find, replace, 1)
+        applied.append({"find": find, "replace": replace})
+        seen_find.add(find)
+    return corrected, applied, rejected
+
+
+def words_to_check(corrections):
+    """Words of every proposal (find and replace), for one dictionary lookup per page."""
+    words = set()
+    for correction in corrections:
+        if isinstance(correction, dict):
+            for key in ("find", "replace"):
+                if isinstance(correction.get(key), str):
+                    words.update(words_of(correction[key]))
+    return sorted(words)
+
+
+def context_size_for(texts, num_predict):
+    """Ollama ``num_ctx`` large enough for the longest page prompt.
+
+    French text is about 3-4 characters per token; 2.5 is used as a safe
+    upper bound.  The result is rounded up to a multiple of 2048 and kept
+    within [4096, 32768].  One value is used for the whole document because
+    Ollama reloads the model whenever ``num_ctx`` changes.
+    """
+    longest = max((len(build_prompt(t)) for t in texts), default=len(PROMPT_HEADER))
+    needed = int(longest / 2.5) + num_predict + 256
+    rounded = -(-needed // 2048) * 2048
+    return max(4096, min(32768, rounded))
+
+
+# ---------------------------------------------------------------------------
+# Document assembly and paths
+# ---------------------------------------------------------------------------
+
+
+def join_pages(pages):
+    """Concatenate page texts as the V5 script did, ending with one newline.
+
+    Each page text ends with "\\n"; pages are separated by "\\n\\n", i.e. two
+    blank lines.  Empty pages are skipped.
+    """
+    text = "\n\n".join(page for page in pages if page.strip())
+    return text.rstrip() + "\n" if text.strip() else ""
+
+
+def output_path_for(pdf_path):
+    """Same folder and name as the PDF, with the extension ``.txt``.
+
+    Only a ``.pdf`` extension is replaced: « Rapport v2.0 final » gives
+    « Rapport v2.0 final.txt », never « Rapport v2.txt ».
+    """
+    path = Path(pdf_path)
+    if path.suffix.lower() == ".pdf":
+        return path.with_suffix(".txt")
+    return path.with_name(path.name + ".txt")
