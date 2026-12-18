@@ -1,5 +1,14 @@
 # Historique des versions — OCR
 
+## 1.0.5 — 19 décembre 2026
+
+Protection des noms de personnes complétée, suite au sixième audit.
+
+- Un nom introduit par un titre n'est jamais modifié, dans tous les cas suivants : titre collé au nom (« M.Piguet »), titre en toutes lettres (Monsieur, Madame, Mademoiselle, Maître, Docteur, Professeur), nom de famille après des prénoms (« Mme Anne Piguet », « Dr Jean-Marc Piguet »). En 1.0.4, ces cas pouvaient encore être modifiés lorsqu'un mot ressemblant figurait ailleurs dans la page.
+- Un titre doit commencer par une majuscule : « me » ou « m » (mètres) ne protègent plus le mot suivant par erreur.
+- Les marqueurs de liste en majuscules (« A) », « II) ») comptent comme débuts d'élément.
+- Le test des cas réels compte 100 propositions (47 bonnes réparations, 53 modifications à refuser).
+
 ## 1.0.4 — 19 décembre 2026
 
 Noms de personnes, suite au cinquième audit.

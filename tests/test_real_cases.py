@@ -120,6 +120,10 @@ GOOD = [
     ('un e- mail ici', 'e- mail', 'e-mail'),
     ('• Chaquc collaborateur', 'Chaquc', 'Chaque'),
     ('a) Lcs chefs', 'Lcs', 'Les'),
+    ('II) Dircctive générale', 'Dircctive', 'Directive'),
+    ('A) Dircctive générale', 'Dircctive', 'Directive'),
+    ('sur 3 m Lcs chefs', 'Lcs', 'Les'),
+    ('à Lausanne. Comité clos. Le Cornité décide', 'Cornité', 'Comité'),
 ]
 
 BAD = [
@@ -167,6 +171,13 @@ BAD = [
     ('selon Auer le texte', 'Auer', 'Aux'),
     ('selon Ott le texte', 'Ott', 'Ou'),
     ('la société (SA) Galland signe', 'Galland', 'Galant'),
+    ('Le service de Piquet. Selon M.Piguet ici', 'Piguet', 'Piquet'),
+    ('Le service de Piquet. Selon Monsieur Piguet ici', 'Piguet', 'Piquet'),
+    ('Le service de Piquet. Selon Madame Piguet ici', 'Piguet', 'Piquet'),
+    ('Le service de Piquet. Selon Docteur Piguet ici', 'Piguet', 'Piquet'),
+    ("Rachat d'actions. Selon Maître Rochat ici", 'Rochat', 'Rachat'),
+    ('Le service de Piquet. Selon Mme Anne Piguet ici', 'Piguet', 'Piquet'),
+    ('Le service de Piquet. Selon Dr Jean-Marc Piguet ici', 'Piguet', 'Piquet'),
     ('selon Mme Galland ici. Galant', 'Galland', 'Galant'),
     ("valeurs mobilières Exercicc d'une influence", 'Exercicc', 'Exercice'),
 ]

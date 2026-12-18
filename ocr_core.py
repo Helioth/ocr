@@ -314,8 +314,11 @@ _FUNCTION_WORDS = {
     "avec", "sans", "pendant", "notamment", "son", "sa", "ses", "leur", "leurs", "cela", "ceci", "aucun",
     "aucune", "dès", "depuis", "mais", "ou", "et",
 }
-# Titles before a person's name: the word after them is never changed.
-_TITLES = {"m", "mm", "mme", "mmes", "mlle", "mlles", "me", "dr", "pr", "prof", "mgr"}
+# Titles before a person's name (written with a capital): the names after
+# them are never changed.
+_TITLES = {"m", "mm", "mme", "mmes", "mlle", "mlles", "me", "dr", "pr", "prof", "mgr", "mr", "mrs", "ms",
+           "monsieur", "madame", "mademoiselle", "messieurs", "mesdames", "mesdemoiselles", "maître",
+           "maitre", "docteur", "professeur"}
 # One-letter French words that are not parts of identifiers (« à10 jours »).
 _ONE_LETTER_WORDS = {"à", "a", "y"}
 
@@ -347,7 +350,7 @@ def _starts_sentence(before):
     last = stripped[-1]
     if last in _ITEM_START or (last == "-" and (len(stripped) == 1 or stripped[-2].isspace())):
         return True
-    if last == ")" and re.search(r"(?:^|\s)\(?(?:\d{1,3}|[a-z]|[ivxlc]{1,5})\)$", stripped):  # « a) », « 1) », « (iv) »
+    if last == ")" and re.search(r"(?:^|\s)\(?(?:\d{1,3}|[a-zA-Z]|[ivxlc]{1,5}|[IVXLC]{1,5})\)$", stripped):  # a) 1) (iv) II)
         return True
     if any(char.isdigit() for char in stripped.split()[-1]):  # after a number: « niveau 1b Les »
         return True
@@ -401,9 +404,24 @@ def _letter_budget(letters):
 
 
 def _after_title(before):
-    """Does a word preceded by ``before`` follow a title (« M. », « Mme », « Dr »)?"""
-    match = re.search(r"([^\W\d_]+)\.?\s+$", before)
-    return bool(match) and match.group(1).casefold() in _TITLES
+    """Is a word preceded by ``before`` part of a name introduced by a title?
+
+    « M. Piguet », « M.Piguet », « Madame Piguet », and the surname after
+    first names: « Mme Anne Piguet », « Dr Jean-Marc Piguet ».
+    """
+    text = before
+    for _ in range(4):  # the title, or up to three first names before it
+        match = re.search(r"([^\W\d_]+(?:-[^\W\d_]+)*)(\.?)\s*$", text)
+        if not match or not match.group(1)[0].isupper():
+            return False
+        if match.group(1).casefold() in _TITLES:
+            return True
+        if match.group(2):  # « Lausanne. Piguet »: a sentence ended there
+            return False
+        text = text[:match.start(1)]
+        if not text[-1:].isspace():
+            return False
+    return False
 
 
 def _word_count(page, word):
