@@ -2,7 +2,8 @@
 
 FAKE_MODE: success (default), error, slow (runs until SIGTERM), crash,
 done_then_fail (writes the text, reports it, then exits with code 1),
-stubborn (creates FAKE_WORKDIR, reports it and ignores SIGTERM).
+stubborn (creates FAKE_WORKDIR, reports it and ignores SIGTERM); crash
+also creates and reports FAKE_WORKDIR when it is set.
 FAKE_ARGV_FILE: if set, the command-line arguments are written there (JSON).
 """
 
@@ -46,6 +47,9 @@ def main():
             time.sleep(0.05)
         return 0
     if mode == "crash":
+        if os.environ.get("FAKE_WORKDIR"):
+            os.makedirs(os.environ["FAKE_WORKDIR"])
+            emit("workdir", path=os.environ["FAKE_WORKDIR"])
         sys.stderr.write("Traceback (most recent call last):\nRuntimeError: boum\n")
         return 3
     if mode == "error":

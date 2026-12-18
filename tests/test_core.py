@@ -208,7 +208,7 @@ class OcrPlausibilityTest(unittest.TestCase):
             ("SaaS", "Sas"): "nom de marque",
             ("FINMA", "FINAL"): "sigle",
             ("l'intclligence", "l'intelligenceX"): "mot inconnu",
-            ("l'intclligence", "l'esprit"): "trop éloignée",
+            ("l'intclligence", "l'esprit"): "lettre",
         }
         for (find, replace), reason in cases.items():
             with self.subTest(find=find):
@@ -217,8 +217,43 @@ class OcrPlausibilityTest(unittest.TestCase):
                 self.assertEqual(applied, [])
                 self.assertIn(reason, rejected[0]["reason"])
 
+    def test_audit_round_2_cases(self):
+        """Fragments of words, slipped-in words and punctuation are refused."""
+        unknown = {"nformation", "sécurit", "bligatoire", "proprcs", "collaborateurlui", "l'intclligence",
+                   "rnarché", "el", "intelli", "gence", "altérerlcs"}
+        cases = {
+            ("l'information utile", "nformation", "formation"): "milieu d'un mot",
+            ("la sécurité", "sécurit", "sécu"): "milieu d'un mot",
+            ("est obligatoire", "bligatoire", "obligatoire"): "milieu d'un mot",
+            ("les fonds proprcs", "proprcs", "pas propres"): "lettres ajoutées",
+            ("les fonds proprcs", "proprcs", "propres non"): "lettres ajoutées",
+            ("de l'intclligence ici", "l'intclligence", "l'intelligence non humaine"): "lettres ajoutées",
+            ("le collaborateurlui dit", "collaborateurlui", "collaborateur"): "plus d'une lettre",
+            ("le collaborateurlui dit", "collaborateurlui", "collaborateur ne lui"): "lettres ajoutées",
+            ("de l'intclligence ici", "l'intclligence", "l'intelligence."): "ponctuation",
+            ("de l'intclligence, donc", "l'intclligence,", "l'intelligence"): "ponctuation",
+            ("de l'intclligence (voir)", "l'intclligence (voir)", "l'intelligence(voir)"): "espaces autour",
+            ("norme ISO27001 ici", "ISO27001", "ISO 27001"): "espaces",
+            ("en IPv6 ici", "IPv6", "IPv 6"): "espaces",
+            ("en B2B ici", "B2B", "B 2 B"): "espaces",
+            ("chaque collaborateur(s) ici", "collaborateur(s)", "collaborateur (s)"): "espaces",
+        }
+        for (text, find, replace), reason in cases.items():
+            with self.subTest(find=find, replace=replace):
+                corrected, applied, rejected = ocr_core.apply_corrections(
+                    text, [{"find": find, "replace": replace}], unknown_words=unknown)
+                self.assertEqual((corrected, applied), (text, []))
+                self.assertIn(reason, rejected[0]["reason"])
+        for text, find, replace in (("le rnarché", "rnarché", "marché"), ("lui el moi", "el", "et"),
+                                    ("une intelli|gence", "intelli|gence", "intelligence"),
+                                    ("d'altérerlcs prix", "altérerlcs", "altérer les")):
+            with self.subTest(find=find):
+                _, applied, _ = ocr_core.apply_corrections(text, [{"find": find, "replace": replace}],
+                                                           unknown_words=unknown)
+                self.assertEqual(len(applied), 1)
+
     def test_spelling_must_stay_close(self):
-        self.assertIn("trop éloignée", self.check("intclligence", "esprit", unknown=self.UNKNOWN))
+        self.assertIn("trop éloignée", self.check("intclligence", "considérable", unknown=self.UNKNOWN))
 
     def test_without_dictionary_only_the_structural_rules_apply(self):
         self.assertIsNone(self.check("collaborateur", "collaborateurs", unknown=None))

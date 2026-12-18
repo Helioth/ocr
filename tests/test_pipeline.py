@@ -274,6 +274,30 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(Path(record.read_text()).is_relative_to(self.cache / "ocr" / "work"))
         self.assertEqual(self.workdirs(), [])
 
+    def test_cancel_during_the_final_write_keeps_the_result(self):
+        # SIGTERM arrives while the text file is being written: "done" must
+        # still be reported (the file exists), then the cancellation.
+        script = (
+            "import os, signal, sys\n"
+            f"sys.path.insert(0, {str(ROOT)!r})\n"
+            "import ocr_pipeline\n"
+            "original = ocr_pipeline.write_atomically\n"
+            "def write(path, text):\n"
+            "    os.kill(os.getpid(), signal.SIGTERM)\n"
+            "    original(path, text)\n"
+            "ocr_pipeline.write_atomically = write\n"
+            f"sys.exit(ocr_pipeline.main([{str(self.pdf)!r}, '--no-llm']))\n"
+        )
+        environment = fake_env(self.bin, self.modules, self.cache, None,
+                               FAKE_PAGES=len(PAGES), FAKE_PAGE_TEXTS=json.dumps(PAGES))
+        result = subprocess.run([sys.executable, "-c", script], capture_output=True, env=environment,
+                                cwd=ROOT, timeout=60)
+        kinds = [json.loads(line)["type"] for line in result.stdout.decode().splitlines()]
+        self.assertEqual(kinds[-2:], ["done", "cancelled"], result.stderr.decode())
+        self.assertEqual(result.returncode, 130)
+        self.assertTrue(self.output.is_file())
+        self.assertEqual(self.workdirs(), [])
+
     def test_bad_arguments(self):
         code, events, err = self.run_pipeline()  # neither --model nor --no-llm
         self.assertEqual(code, 2)

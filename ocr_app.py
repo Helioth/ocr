@@ -556,7 +556,7 @@ class OcrWindow(Gtk.Window):
         elapsed = format_duration(time.monotonic() - state["started"])
         self.elapsed_label.set_text(elapsed)
         result = state["result"]
-        if code != 0:
+        if state["cancelling"] and code != 0:
             self._remove_abandoned_workdir(state)
         if result:  # the text file is written even if the exit was then disturbed
             self.last_output = Path(result["output"])
@@ -580,8 +580,11 @@ class OcrWindow(Gtk.Window):
                     message += "\n" + details
             self.stage_label.set_text("Échec.")
             self.log(message, "error")
-            if state["workdir"]:
-                self.log(f"Fichiers intermédiaires conservés : {state['workdir']}")
+            kept = state["workdir"]  # kept on purpose by the pipeline
+            if not kept and state.get("active_workdir") and Path(state["active_workdir"]).is_dir():
+                kept = state["active_workdir"]  # left by a pipeline that died
+            if kept:
+                self.log(f"Fichiers intermédiaires conservés pour diagnostic : {kept}")
             self.log(f"Journal technique complet : {RUN_LOG}")
             self.inform("La conversion a échoué", message, error=True)
         self._update_buttons()
@@ -589,7 +592,10 @@ class OcrWindow(Gtk.Window):
 
     @staticmethod
     def _remove_abandoned_workdir(state):
-        """Remove the work folder of a pipeline that could not clean up (killed).
+        """Remove the work folder of a cancelled pipeline that could not clean up (killed).
+
+        A pipeline that died by itself (crash, out of memory) keeps its folder
+        for diagnosis, like any other failure.
 
         Only a folder inside ~/.cache/ocr/work is ever removed, and never the
         one an error report asked to keep for diagnosis.

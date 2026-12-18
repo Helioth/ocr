@@ -27,6 +27,7 @@ success, 1 error, 2 invalid arguments, 130 cancelled.
 """
 
 import argparse
+import contextlib
 import json
 import os
 import queue
@@ -98,8 +99,32 @@ class Reporter:
         self.emit("progress", fraction=round(self.done / self.total, 4))
 
 
+_cancellation = {"deferred": False, "pending": False}
+
+
 def _raise_cancelled(_signum, _frame):
+    if _cancellation["deferred"]:
+        _cancellation["pending"] = True
+        return
     raise Cancelled()
+
+
+@contextlib.contextmanager
+def cancellation_deferred():
+    """Hold back a cancellation until the block is done, then raise it.
+
+    A flag rather than pthread_sigmask: the signal may be delivered to
+    another thread (PaddleOCR's), and Python still runs the handler in the
+    main thread whatever the main thread's signal mask.
+    """
+    _cancellation["deferred"] = True
+    try:
+        yield
+    finally:
+        _cancellation["deferred"] = False
+        pending, _cancellation["pending"] = _cancellation["pending"], False
+    if pending:
+        raise Cancelled()
 
 
 def install_signal_handlers():
@@ -506,12 +531,15 @@ def run(args, report):
             raise PipelineError("Le texte final est vide.")
         if output.exists() and not args.overwrite:
             raise PipelineError(f"Le fichier {output} a été créé pendant le traitement ; il n'est pas remplacé.")
-        write_atomically(output, document)
-        report.emit(
-            "done", output=str(output), pages=pages, characters=len(document),
-            footers=footers + len(leftovers), page_numbers=numbers,
-            corrections=total_applied, seconds=round(time.monotonic() - started, 1),
-        )
+        # A cancellation arriving now is held back until "done" is sent, so
+        # that the GUI never reports "no file written" for a written file.
+        with cancellation_deferred():
+            write_atomically(output, document)
+            report.emit(
+                "done", output=str(output), pages=pages, characters=len(document),
+                footers=footers + len(leftovers), page_numbers=numbers,
+                corrections=total_applied, seconds=round(time.monotonic() - started, 1),
+            )
     except Cancelled:
         raise
     except BaseException:

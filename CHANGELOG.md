@@ -1,5 +1,16 @@
 # Historique des versions — OCR
 
+## 1.0.1 — 18 décembre 2026
+
+Corrections LLM encore plus sûres, suite au deuxième audit.
+
+- Une proposition doit commencer et finir sur des mots entiers : un morceau de mot correct ne peut plus être « corrigé » (« nformation » → « formation » aurait donné « l'iformation »).
+- La ponctuation d'une correction reste identique : « l'intclligence » → « l'intelligence. » ou la suppression d'une virgule sont refusées. Seuls des caractères parasites comme `|` peuvent disparaître (« intelli|gence »).
+- Aucun mot ne peut être glissé ou retiré dans une correction : « proprcs » → « pas propres », « collaborateurlui » → « collaborateur » sont refusés. Une correction change au plus 2 lettres (une de plus par tranche de 8), dont une seule ajoutée ou retirée. Des mots collés ou coupés ne peuvent que changer des lettres. Les corrections courtes et justes, comme « el » → « et », sont désormais acceptées.
+- L'espacement autour d'une correction est conservé. Aucune espace n'est insérée dans un identifiant (« ISO27001 », « IPv6 ») ni devant un suffixe d'écriture inclusive (« collaborateur(s) »).
+- Une annulation qui arrive pendant l'écriture du fichier texte n'efface plus le résultat affiché : le fichier écrit est signalé comme tel.
+- Si le traitement s'arrête de lui-même (plantage, mémoire épuisée), ses fichiers intermédiaires sont conservés pour diagnostic, comme pour tout échec.
+
 ## 1.0.0 — 18 décembre 2026
 
 Première version de l'application, qui remplace le script `ocr_script.sh` (OCR LOCAL V5).

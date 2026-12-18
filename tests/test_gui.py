@@ -156,13 +156,18 @@ class GuiTest(unittest.TestCase):
         self.assertIn("Page 2 : attention", log)
         self.assertFalse(window.open_button.get_sensitive())
 
-    def test_crash_shows_stderr(self):
+    def test_crash_shows_stderr_and_keeps_the_work_folder(self):
         os.environ["FAKE_MODE"] = "crash"
+        workdir = ocr_app.WORK_ROOT / f"crash-{os.getpid()}-{time.monotonic_ns()}"
+        os.environ["FAKE_WORKDIR"] = str(workdir)
+        self.addCleanup(os.environ.pop, "FAKE_WORKDIR", None)
         window = self.window(self.pdf)
         window.start()
         self.assertTrue(pump(lambda: not window.running))
         self.assertIn("inattendue (code 3)", self.messages[0][1])
         self.assertIn("RuntimeError: boum", self.messages[0][1])
+        self.assertTrue(workdir.is_dir(), "a crashed run keeps its files for diagnosis")
+        self.assertIn(str(workdir), self.log_text(window))
 
     def test_cancel(self):
         os.environ["FAKE_MODE"] = "slow"

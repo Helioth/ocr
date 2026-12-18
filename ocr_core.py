@@ -292,7 +292,9 @@ _TOKEN = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*|\d+|\S")
 _SPACE_AFTER = set(".,;:!?)]")
 # ...and before these ones, after a word or a number (« tiers(parking) »).
 _SPACE_BEFORE = set("([")
-MIN_SIMILARITY = 0.6
+# Stray marks that the OCR may produce inside a word (« intelli|gence »):
+# the only signs a correction may remove.
+_NOISE = set("|¦~^`\\")
 
 
 def words_of(text):
@@ -311,23 +313,45 @@ def _tokens(value):
     return tokens, value[position:]
 
 
-def _space_may_be_inserted(left, right):
-    """OCR often drops a space between a number and a word, or after a sign."""
-    kinds = {left[1], right[1]}
-    if kinds == {"word", "number"}:
-        return True
-    if left[0] in _SPACE_AFTER and right[1] in ("word", "number"):
-        return True
-    return left[1] in ("word", "number") and right[0] in _SPACE_BEFORE
-
-
 def _is_protected(word):
     """Acronyms and brand names (two capitals or more: FINMA, SaaS) are never changed."""
     return sum(1 for char in word if char.isupper()) >= 2
 
 
-def _similarity(first, second):
-    return difflib.SequenceMatcher(None, first.casefold(), second.casefold(), autojunk=False).ratio()
+def _is_identifier_part(token):
+    """A single letter or an acronym next to a number: IPv6, B2B, ISO27001, A4."""
+    return token[1] == "word" and (len(token[0]) == 1 or _is_protected(token[0]))
+
+
+def _space_may_be_inserted(tokens, index):
+    """May a space be inserted before ``tokens[index]``?  Only where the OCR
+    typically drops it, never inside identifiers (« ISO27001 ») or before an
+    inclusive-writing suffix (« collaborateur(s) »)."""
+    left, right = tokens[index - 1], tokens[index]
+    if {left[1], right[1]} == {"word", "number"}:
+        return not (_is_identifier_part(left) or _is_identifier_part(right))
+    if left[0] in _SPACE_AFTER and right[1] in ("word", "number"):
+        return True
+    if left[1] in ("word", "number") and right[0] in _SPACE_BEFORE:
+        suffix = tokens[index + 1:index + 3]
+        return not (len(suffix) == 2 and suffix[0][1] == "word" and len(suffix[0][0]) <= 2
+                    and suffix[1][0] in ")]")
+    return False
+
+
+def _edit_distance(first, second):
+    previous = list(range(len(second) + 1))
+    for i, a in enumerate(first, 1):
+        current = [i]
+        for j, b in enumerate(second, 1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a != b)))
+        previous = current
+    return previous[-1]
+
+
+def _letter_budget(letters):
+    """Letters an OCR repair may change: 2, plus 1 per 8 letters."""
+    return 2 + len(letters) // 8
 
 
 def _ocr_repair_problem(find, replace, unknown_words):
@@ -336,16 +360,22 @@ def _ocr_repair_problem(find, replace, unknown_words):
     The two strings are compared token by token (words, numbers, signs).
     Each changed group of tokens must replace OCR errors by correct words:
 
-    * nothing may be only added or only removed (a word, a sign);
+    * nothing may be only added or only removed (a word, a sign), and the
+      signs of the group stay the same (only stray marks such as « | » may
+      disappear): punctuation is never changed;
     * with dictionaries (``unknown_words`` is the set of words they do not
       know): every changed word of ``find`` must be unknown - a correct word
       is never modified - and not an acronym; every word of the replacement
       must be known;  without dictionaries, only changes of letters are
       accepted (case, punctuation, gluing or splitting words are refused);
-    * the replacement must be spelt like what it replaces (similarity of at
-      least 60 %, gluing or splitting words included: « altérerles »);
-    * between unchanged tokens, the spacing may only change by inserting one
-      space where the OCR typically drops it (« 1.1Fondamentaux »).
+    * the letters stay almost the same: when the group keeps its number of
+      words, at most 2 letters (plus 1 per 8 letters) are changed, of which
+      at most one added or removed (« rnarché » → « marché »); when words are
+      glued or split, letters may only be replaced, never added or removed -
+      so no word can be slipped in or dropped;
+    * the spacing around a changed group is unchanged; between unchanged
+      tokens, it may only change by inserting one space where the OCR
+      typically drops it (« 1.1Fondamentaux », « art.12 », « tiers(parking) »).
     """
     find_tokens, find_trailing = _tokens(find)
     replace_tokens, replace_trailing = _tokens(replace)
@@ -355,44 +385,78 @@ def _ocr_repair_problem(find, replace, unknown_words):
         return "modifie les espaces au bord du texte"
     matcher = difflib.SequenceMatcher(None, [t[0] for t in find_tokens], [t[0] for t in replace_tokens],
                                       autojunk=False)
-    counterpart = {}  # replace token index -> find token index, unchanged tokens
+    # For each replacement token: ("equal", index in find) or ("changed", first find index of its group).
+    origin = {}
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
-            counterpart.update({j: i1 + (j - j1) for j in range(j1, j2)})
+            origin.update({j: ("equal", i1 + (j - j1)) for j in range(j1, j2)})
             continue
         if tag == "insert":
             return "ajoute du texte"
         if tag == "delete":
             return "supprime du texte"
-        old, new = find_tokens[i1:i2], replace_tokens[j1:j2]
-        old_words = [t[0] for t in old if t[1] == "word"]
-        new_words = [t[0] for t in new if t[1] == "word"]
-        old_text, new_text = "".join(t[0] for t in old), "".join(t[0] for t in new)
-        if not old_words:
-            return "ne change que des signes ou des chiffres"
-        if any(_is_protected(w) for w in old_words):
-            return "modifierait un sigle, un mot en capitales ou un nom de marque"
-        if unknown_words is not None:
-            if any(w not in unknown_words for w in old_words):
-                return "modifierait un mot correct"
-            if any(w in unknown_words for w in new_words):
-                return "la correction contient un mot inconnu des dictionnaires"
-        elif "".join(c for c in old_text if c.isalnum()).casefold() == \
-                "".join(c for c in new_text if c.isalnum()).casefold():
-            return "ne change que la casse, la ponctuation ou les espaces (invérifiable sans dictionnaire)"
-        if _similarity(old_text, new_text) < MIN_SIMILARITY:
-            return "correction trop éloignée du texte reconnu"
+        origin.update({j: ("changed", i1) for j in range(j1, j2)})
+        problem = _group_problem(find_tokens[i1:i2], replace_tokens[j1:j2], unknown_words)
+        if problem:
+            return problem
     for j in range(1, len(replace_tokens)):
-        left, right = replace_tokens[j - 1], replace_tokens[j]
-        gap = right[2]
-        if j - 1 in counterpart and j in counterpart and counterpart[j] == counterpart[j - 1] + 1:
-            original_gap = find_tokens[counterpart[j]][2]
-            if gap == original_gap or (original_gap == "" and gap == " " and _space_may_be_inserted(left, right)):
+        (left_kind, left_index), (right_kind, right_index) = origin[j - 1], origin[j]
+        gap = replace_tokens[j][2]
+        if left_kind == right_kind == "equal" and right_index == left_index + 1:
+            original_gap = find_tokens[right_index][2]
+            if gap == original_gap or (original_gap == "" and gap == " "
+                                       and _space_may_be_inserted(replace_tokens, j)):
                 continue
             return "modifie les espaces ou la typographie"
-        if gap not in ("", " "):
-            return "espaces multiples ou tabulation"
+        if left_kind == right_kind == "changed" and left_index == right_index:
+            if gap not in ("", " "):  # inside a group: words glued or split
+                return "espaces multiples ou tabulation"
+            continue
+        # Edge of a changed group: the spacing with its neighbour is kept.
+        if gap != find_tokens[right_index][2]:
+            return "modifie les espaces autour de la correction"
     return None
+
+
+def _group_problem(old, new, unknown_words):
+    """Why one changed group of tokens is not a plausible OCR repair, or None."""
+    old_words = [t[0] for t in old if t[1] == "word"]
+    new_words = [t[0] for t in new if t[1] == "word"]
+    if not old_words:
+        return "ne change que des signes ou des chiffres"
+    if any(_is_protected(w) for w in old_words):
+        return "modifierait un sigle, un mot en capitales ou un nom de marque"
+    old_signs = [t[0] for t in old if t[1] == "sign" and t[0] not in _NOISE]
+    new_signs = [t[0] for t in new if t[1] == "sign"]
+    if old_signs != new_signs:
+        return "ajoute, retire ou change de la ponctuation"
+    old_letters = "".join(t[0] for t in old if t[1] != "sign").casefold()
+    new_letters = "".join(t[0] for t in new if t[1] != "sign").casefold()
+    if unknown_words is not None:
+        if any(w not in unknown_words for w in old_words):
+            return "modifierait un mot correct"
+        if any(w in unknown_words for w in new_words):
+            return "la correction contient un mot inconnu des dictionnaires"
+    elif old_letters == new_letters:
+        return "ne change que la casse, la ponctuation ou les espaces (invérifiable sans dictionnaire)"
+    budget = _letter_budget(old_letters)
+    if len(old_words) == len(new_words):
+        if abs(len(old_letters) - len(new_letters)) > 1:
+            return "ajoute ou retire plus d'une lettre"
+        if _edit_distance(old_letters, new_letters) > budget:
+            return "correction trop éloignée du texte reconnu"
+    elif len(old_letters) != len(new_letters) or \
+            sum(a != b for a, b in zip(old_letters, new_letters)) > budget:
+        return "mots collés ou coupés avec des lettres ajoutées ou retirées"
+    return None
+
+
+def _at_word_boundaries(text, find):
+    """``find`` (unique in ``text``) neither starts nor ends inside a word."""
+    position = text.find(find)
+    before = text[position - 1] if position > 0 else " "
+    after = text[position + len(find)] if position + len(find) < len(text) else " "
+    return not (find[0].isalnum() and before.isalnum()) and not (find[-1].isalnum() and after.isalnum())
 
 
 def _rejection_reason(correction, text, corrected, seen_find, unknown_words):
@@ -415,6 +479,8 @@ def _rejection_reason(correction, text, corrected, seen_find, unknown_words):
         return "find absent du texte"
     if occurrences > 1 or corrected.count(find) != 1:
         return "find pas unique dans la page"
+    if not _at_word_boundaries(corrected, find):
+        return "find commence ou finit au milieu d'un mot"
     if numeric_signature(find) != numeric_signature(replace):
         return "modifie des nombres"
     return _ocr_repair_problem(find, replace, unknown_words)
