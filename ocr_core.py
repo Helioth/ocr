@@ -300,8 +300,21 @@ _HYPHENS = {"-", "‐", "\u00ad"}
 _APOSTROPHES = "'’"
 _SENTENCE_END = ".!?…"
 # Abbreviations after which a capital does not start a sentence (« M. Piguet »).
-_ABBREVIATIONS = {"mm", "mme", "mmes", "mlle", "mlles", "me", "dr", "pr", "st", "ste", "cf", "art", "al",
-                  "ch", "ex", "no", "env", "réf", "ref", "vol", "chap"}
+_ABBREVIATIONS = {"mm", "mme", "mmes", "mlle", "mlles", "me", "dr", "pr", "prof", "st", "ste", "cf", "art",
+                  "al", "ch", "ex", "no", "env", "réf", "ref", "vol", "chap", "resp", "dir", "mgr"}
+# After these, a capital starts a sentence or an item (« Domaine : Compliance »,
+# « • Chaque », « « Les »).
+_ITEM_START = set(":•·▪◦*«“\"–—")
+# Function words: a proper noun is never "corrected" into one of them, so a
+# capitalised OCR error may become one anywhere (« niveau 1a Chaquc » → « Chaque »).
+_FUNCTION_WORDS = {
+    "le", "la", "les", "l'", "un", "une", "des", "du", "de", "d'", "ce", "cet", "cette", "ces", "chaque",
+    "il", "ils", "elle", "elles", "on", "nous", "vous", "en", "dans", "pour", "par", "au", "aux", "sur",
+    "sous", "selon", "lors", "si", "tout", "tous", "toute", "toutes", "afin", "avant", "après", "entre",
+    "avec", "sans", "pendant", "notamment", "son", "sa", "ses", "leur", "leurs", "cela", "ceci", "aucun",
+    "aucune", "dès", "depuis", "mais", "ou", "et", "the", "a", "an", "this", "these", "those", "in",
+    "for", "of", "to", "each", "all", "any",
+}
 # One-letter French words that are not parts of identifiers (« à10 jours »).
 _ONE_LETTER_WORDS = {"à", "a", "y"}
 
@@ -330,7 +343,14 @@ def _starts_sentence(before):
     line = stripped.rsplit("\n", 1)[-1]
     if re.fullmatch(r"[\d\s.()-]*\d[\d\s.()-]*", line):  # after a heading number: « 1.1 Fondamentaux »
         return True
-    if stripped[-1] not in _SENTENCE_END:
+    last = stripped[-1]
+    if last in _ITEM_START or (last == "-" and (len(stripped) == 1 or stripped[-2].isspace())):
+        return True
+    if last == ")" and re.search(r"(?:^|\s)\(?[^\W_]{1,3}\)$", stripped):  # « a) », « 1) », « (iv) »
+        return True
+    if any(char.isdigit() for char in stripped.split()[-1]):  # after a number: « niveau 1b Les »
+        return True
+    if last not in _SENTENCE_END:
         return False
     previous = re.search(r"([^\W\d_]+)$", stripped[:-1])
     return not (previous and (len(previous.group(1)) == 1 or previous.group(1).casefold() in _ABBREVIATIONS))
@@ -379,7 +399,29 @@ def _letter_budget(letters):
     return 2 + len(letters) // 8
 
 
-def _ocr_repair_problem(find, replace, unknown_words, context=""):
+def _word_count(page, word):
+    """Occurrences of ``word`` as a whole word in ``page``."""
+    return len(re.findall(rf"(?<![\w'’-]){re.escape(word)}(?![\w'’-])", page))
+
+
+def _name_repair_allowed(names, new_tokens, page):
+    """May capitalised words that look like proper nouns be corrected?
+
+    Yes into function words (« Lcs » → « Les »), or when every word of the
+    correction already appears in the page while the words it replaces
+    appear only once (« Cornité » → « Comité »): an OCR error is unique, a
+    real name repeats and its "correction" (Galland → Galant) is not in the
+    page.
+    """
+    new_words = [t[0] for t in new_tokens if t[1] == "word"]
+    if not new_words:
+        return False
+    if all(w.casefold() in _FUNCTION_WORDS for w in new_words):
+        return True
+    return all(_word_count(page, w) >= 1 for w in new_words) and all(_word_count(page, n) == 1 for n in names)
+
+
+def _ocr_repair_problem(find, replace, unknown_words, page=None):
     """Why ``find`` → ``replace`` is not a plausible OCR repair, or None.
 
     The two strings are compared token by token (words, numbers, signs).
@@ -390,9 +432,10 @@ def _ocr_repair_problem(find, replace, unknown_words, context=""):
       never changed.  Only stray marks such as « | » may disappear, and the
       hyphen of a word cut at a line end (« obli- gatoire » → « obligatoire »,
       letters unchanged);
-    * a capitalised word that does not start a sentence or a line is taken
-      for a proper noun and never changed (« M. Piguet », « Mme Galland »);
-      ``context`` is the page text before ``find``;
+    * a capitalised word that does not start a sentence, an item or a line
+      is taken for a proper noun and only changed as ``_name_repair_allowed``
+      permits (« M. Piguet », « Mme Galland » stay); ``page`` is the page
+      text that contains ``find``;
     * with dictionaries (``unknown_words`` is the set of words they do not
       know): every changed word of ``find`` must be unknown - a correct word
       is never modified - and not an acronym; every word of the replacement
@@ -407,6 +450,8 @@ def _ocr_repair_problem(find, replace, unknown_words, context=""):
       words) and by inserting one space where the OCR typically drops it
       (« 1.1Fondamentaux », « art.12 », « tiers(parking) »).
     """
+    page = find if page is None else page
+    context = page[:page.find(find)]
     find_tokens, find_trailing = _tokens(find)
     replace_tokens, replace_trailing = _tokens(replace)
     if not find_tokens or not replace_tokens:
@@ -429,7 +474,7 @@ def _ocr_repair_problem(find, replace, unknown_words, context=""):
         names = [t[0] for t in find_tokens[i1:i2]
                  if t[1] == "word" and t[0][0].isupper() and not _is_protected(t[0])
                  and not _starts_sentence(context + find[:t[3]])]
-        if names:
+        if names and not _name_repair_allowed(names, replace_tokens[j1:j2], page):
             return f"modifierait un nom propre ({names[0]})"
         problem = _group_problem(find_tokens[i1:i2], replace_tokens[j1:j2], unknown_words)
         if problem:
@@ -442,6 +487,10 @@ def _ocr_repair_problem(find, replace, unknown_words, context=""):
             if gap == original_gap or (original_gap == "" and gap == " "
                                        and _space_may_be_inserted(replace_tokens, j)):
                 continue
+            compound = _line_end_compound(replace_tokens, j)
+            if original_gap == " " and gap == "" and compound and unknown_words is not None \
+                    and compound not in unknown_words:
+                continue  # « week- end » → « week-end »: a known compound cut at a line end
             return "modifie les espaces ou la typographie"
         if left_kind == right_kind == "changed" and left_index == right_index:
             if gap not in ("", " "):  # inside a group: words glued or split
@@ -453,6 +502,38 @@ def _ocr_repair_problem(find, replace, unknown_words, context=""):
         if gap != original_gap and not (original_gap == "" and gap == " "
                                         and _space_may_be_inserted(replace_tokens, j)):
             return "modifie les espaces autour de la correction"
+    return None
+
+
+def _line_end_compound(tokens, index):
+    """« week-end » if ``tokens[index]`` is the word after « week- » (a hyphen
+    glued to a word, as left by a line break), else None."""
+    if index < 2:
+        return None
+    word, hyphen, after = tokens[index - 2], tokens[index - 1], tokens[index]
+    if word[1] == "word" and hyphen[0] in _HYPHENS and hyphen[2] == "" and after[1] == "word" \
+            and after[0][0].islower():
+        return f"{word[0]}-{after[0]}"
+    return None
+
+
+def _case_problem(old, new):
+    """A letter kept by the correction may only lose a wrong inner capital
+    (« dIrective »): no capital is added and the first letter of a word keeps
+    its case (« donnces » → « DONNÉES », « Obli- gatoire » → « obligatoire »)."""
+    old_text = "".join(t[0] for t in old if t[1] != "sign")
+    new_text = "".join(t[0] for t in new if t[1] != "sign")
+    starts, position = set(), 0
+    for token in old:
+        if token[1] != "sign":
+            starts.add(position)
+            position += len(token[0])
+    matcher = difflib.SequenceMatcher(None, old_text.casefold(), new_text.casefold(), autojunk=False)
+    for a, b, size in matcher.get_matching_blocks():
+        for k in range(size):
+            before, after = old_text[a + k], new_text[b + k]
+            if before != after and (before.islower() or a + k in starts):
+                return "change la casse d'une lettre"
     return None
 
 
@@ -479,6 +560,9 @@ def _group_problem(old, new, unknown_words):
         return "change une apostrophe"
     old_letters = "".join(t[0] for t in old if t[1] != "sign").casefold()
     new_letters = "".join(t[0] for t in new if t[1] != "sign").casefold()
+    case = _case_problem(old, new)
+    if case:
+        return case
     if line_end_hyphens:
         # A word cut at a line end: only the hyphen and the space go, the
         # letters stay, and the dictionaries must know the joined word (the
@@ -490,6 +574,8 @@ def _group_problem(old, new, unknown_words):
             return "ne change que la casse, la ponctuation ou les espaces (invérifiable sans dictionnaire)"
         if any(w in unknown_words for w in new_words):
             return "la correction contient un mot inconnu des dictionnaires"
+        if any(f"{old[k - 1][0]}-{old[k + 1][0]}" not in unknown_words for k in line_end_hyphens):
+            return "mot composé : le trait d'union doit rester (« week-end »)"
         return None
     if unknown_words is not None:
         if any(w not in unknown_words for w in old_words):
@@ -545,7 +631,7 @@ def _rejection_reason(correction, text, corrected, seen_find, unknown_words):
         return "find commence ou finit au milieu d'un mot"
     if numeric_signature(find) != numeric_signature(replace):
         return "modifie des nombres"
-    return _ocr_repair_problem(find, replace, unknown_words, corrected[:corrected.find(find)])
+    return _ocr_repair_problem(find, replace, unknown_words, corrected)
 
 
 def apply_corrections(text, corrections, limit=MAX_CORRECTIONS, unknown_words=None):
@@ -587,14 +673,19 @@ def apply_corrections(text, corrections, limit=MAX_CORRECTIONS, unknown_words=No
     return corrected, applied, rejected
 
 
+_LINE_END_COMPOUND = re.compile(r"([^\W\d_]+)[-‐\u00ad] ([^\W\d_]+)")
+
+
 def words_to_check(corrections):
-    """Words of every proposal (find and replace), for one dictionary lookup per page."""
+    """Words of every proposal (find and replace), for one dictionary lookup
+    per page, with the compounds a line-end hyphen may hide (« week-end »)."""
     words = set()
     for correction in corrections:
         if isinstance(correction, dict):
             for key in ("find", "replace"):
                 if isinstance(correction.get(key), str):
                     words.update(words_of(correction[key]))
+                    words.update(f"{a}-{b}" for a, b in _LINE_END_COMPOUND.findall(correction[key]))
     return sorted(words)
 
 
