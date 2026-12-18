@@ -65,6 +65,21 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(caught.exception.status, 500)
         self.assertIn("more system memory", str(caught.exception))
 
+    def test_cloud_models_are_not_listed(self):
+        tags = [{"name": "gemma3:4b"}, {"name": "gpt-oss:120b-cloud", "remote_host": "https://ollama.com:443",
+                                          "remote_model": "gpt-oss:120b"}, {"name": "x:7b-cloud"}]
+        with FakeOllama(tags=tags) as server:
+            self.assertEqual(ocr_ollama.list_models(host=server.url), ["gemma3:4b"])
+
+    def test_truncated_answer(self):
+        with FakeOllama(responses=[FakeOllama.TRUNCATED]) as server:
+            with self.assertRaisesRegex(ocr_ollama.OllamaError, "incomplète"):
+                ocr_ollama.generate("m", "p", host=server.url)
+
+    def test_malformed_host(self):
+        with self.assertRaises(ocr_ollama.OllamaError):
+            ocr_ollama.list_models(host="http://[::1", timeout=2)
+
     def test_unreachable(self):
         with self.assertRaises(ocr_ollama.OllamaError) as caught:
             ocr_ollama.list_models(host="http://127.0.0.1:9", timeout=2)

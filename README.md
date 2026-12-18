@@ -1,6 +1,6 @@
 # OCR
 
-Petite application GTK pour Linux Mint : on choisit un PDF numérisé et un modèle LLM local, on lance, et le texte est écrit à côté du PDF, sous le même nom avec l'extension `.txt` (`Directive.pdf` → `Directive.txt`).
+Petite application GTK pour Linux Mint : on choisit un PDF numérisé et un modèle LLM local, on lance, et le texte est écrit à côté du PDF, sous le même nom avec l'extension `.txt` (`Directive.pdf` → `Directive.txt` ; un fichier sans extension `.pdf` garde son nom entier : `Rapport v2.0` → `Rapport v2.0.txt`).
 
 Elle remplace le script `ocr_script.sh` (OCR LOCAL V5), conservé pour référence dans [`reference/ocr_script_v5.sh`](reference/ocr_script_v5.sh). Sans correction LLM, le texte produit est identique, octet pour octet, à celui du script V5 (les tests vérifient en permanence que les algorithmes de mise en page et de nettoyage n'ont pas changé).
 
@@ -8,29 +8,33 @@ Elle remplace le script `ocr_script.sh` (OCR LOCAL V5), conservé pour référen
 
 Menu **Bureautique → OCR**, ou `/usr/bin/python3 ~/Applications/OCR/ocr_app.py [fichier.pdf]`.
 
-- **Onglet Conversion** : choix du PDF, du modèle LLM (liste des modèles installés dans Ollama, `gemma3:4b` par défaut, ou « Aucun » pour garder le texte de PaddleOCR tel quel), bouton *Lancer l'OCR*, bouton *Annuler*, barre de progression, temps écoulé et fenêtre d'état. Chaque correction appliquée par le LLM y est listée. Si le fichier texte existe déjà, l'application demande avant de le remplacer.
+- **Onglet Conversion** : choix du PDF, du modèle LLM (modèles installés localement dans Ollama, `gemma3:4b` par défaut, ou « Aucun » pour garder le texte de PaddleOCR tel quel ; les modèles « cloud » d'Ollama, qui enverraient le texte à un serveur distant, ne sont pas proposés), bouton *Lancer l'OCR*, bouton *Annuler* (immédiat, à toute étape), barre de progression, temps écoulé et fenêtre d'état. Chaque correction appliquée par le LLM y est listée. Si le fichier texte existe déjà, l'application demande avant de le remplacer.
 - **Onglet Versions** : version installée, historique des versions ([CHANGELOG.md](CHANGELOG.md)) et bouton *Mettre à jour depuis GitHub*.
 
 Le dernier modèle et le dernier dossier utilisés sont mémorisés dans `~/.config/ocr/settings.json`. Le journal technique du dernier traitement (sorties d'OCRmyPDF et de PaddleOCR) est dans `~/.cache/ocr/dernier-traitement.log`.
 
 ## Traitement
 
-1. **OCRmyPDF** : rastérisation, redressement (`--deskew`) et nettoyage (`--clean-final`, unpaper). Tesseract n'est pas lancé (`--tesseract-timeout 0`) : sa couche texte n'était pas utilisée par le script V5. Les images obtenues sont identiques au pixel près, en deux fois moins de temps.
+1. **OCRmyPDF** : rastérisation, redressement (`--deskew`) et nettoyage (`--clean-final`, unpaper). La reconnaissance de texte de Tesseract est désactivée (`--tesseract-timeout 0`) : le script V5 n'utilisait pas sa couche texte. Tesseract ne sert plus qu'à mesurer l'inclinaison des pages. Les images obtenues sont identiques au pixel près, en deux fois moins de temps.
 2. **Rendu** de chaque page en PNG à 300 DPI (`pdftoppm`).
 3. **PaddleOCR** (langue `fr`) : reconnaissance du texte, puis reconstruction des lignes et des paragraphes à partir des positions. C'est la source de vérité.
 4. **Nettoyage** : suppression des lignes de classification en pied de page (`C2-Standard-C2-02`, `C1 Confidential C1 02`…) et d'un numéro de page isolé en haut ou en bas de page.
-5. **Corrections LLM** (facultatives, via Ollama) : le modèle propose au plus 10 corrections par page, sous forme `{"find", "replace"}`, dans une réponse contrainte par un schéma JSON (température nulle, mode réflexion désactivé). Une proposition n'est appliquée que si elle répare une erreur OCR manifeste :
+5. **Corrections LLM** (facultatives, via Ollama) : le modèle propose au plus 10 corrections par page, sous forme `{"find", "replace"}`, dans une réponse contrainte par un schéma JSON (température nulle, mode réflexion désactivé). Chaque proposition est comparée au texte mot à mot, et n'est appliquée que si elle répare des erreurs OCR manifestes :
    - elle est locale (100 caractères au plus, sans saut de ligne) et le texte remplacé apparaît une seule fois dans la page ;
-   - aucun nombre n'est ajouté, retiré ou modifié ;
-   - elle ne se limite pas à la ponctuation, à la casse ou à la typographie ;
-   - le texte remplacé contient un mot inconnu des dictionnaires français et anglais (`enchant-2`, dictionnaires hunspell `fr_CH`/`fr_FR` et `en_US`/`en_GB`). Seule exception : une simple insertion d'espace entre deux mots collés.
+   - aucun nombre n'est ajouté, retiré ou modifié, et aucun mot ni signe n'est seulement ajouté ou supprimé ;
+   - chaque mot modifié est inconnu des dictionnaires français et anglais (`enchant-2`, dictionnaires hunspell `fr_CH`/`fr_FR` et `en_US`/`en_GB`) : « intclligence », « altérerles » ;
+   - les mots qui le remplacent sont tous connus des dictionnaires et s'écrivent presque pareil (60 % de ressemblance au moins, mots collés ou coupés compris) ;
+   - un mot qui contient deux majuscules ou plus (sigle, nom de marque, titre en capitales : FINMA, SaaS) n'est jamais modifié ;
+   - entre les mots inchangés, l'espacement ne change pas, sauf l'ajout d'une espace là où l'OCR l'omet souvent : entre un nombre et un mot (« 1.1Fondamentaux »), après un signe de ponctuation suivi d'un mot (« art.12 »), ou devant une parenthèse (« tiers(parking) »).
 
-   Un mot correct n'est donc jamais remplacé par un autre. Les propositions écartées et le motif de chaque refus sont écrits dans le journal technique.
+   Un mot connu des dictionnaires n'est donc jamais modifié, ni la ponctuation, ni la casse d'un texte correct. En revanche, un mot que les dictionnaires ne connaissent pas peut être remplacé s'il ressemble à un mot connu : un nom propre en minuscules, par exemple. Les propositions écartées et le motif de chaque refus sont écrits dans le journal technique.
+
+   Si `enchant-2` ou le dictionnaire français manque, la fenêtre d'état le signale. Seules les règles sans dictionnaire s'appliquent alors (un mot correct peut être remplacé ; les changements limités à la casse, à la ponctuation ou aux espaces restent refusés).
 6. **Assemblage** : pages séparées par deux lignes vides, écriture atomique du `.txt` (un traitement interrompu ne laisse pas de fichier partiel).
 
-Les fichiers intermédiaires sont créés dans `~/.cache/ocr/work/`. Ils sont supprimés après un succès ou une annulation. Après un échec, ils sont conservés pour diagnostic (le chemin est indiqué), puis supprimés automatiquement au bout de 7 jours.
+Les fichiers intermédiaires (y compris les fichiers temporaires d'OCRmyPDF) sont créés dans `~/.cache/ocr/work/`. Ils sont supprimés après un succès ou une annulation, même si le traitement a dû être tué. Après un échec, ils sont conservés pour diagnostic (le chemin est indiqué), puis supprimés automatiquement au bout de 7 jours.
 
-Une page sans texte est signalée et ignorée. Si Ollama ou le modèle échoue, le document est quand même produit : les pages concernées gardent le texte de PaddleOCR, avec un avertissement.
+Une page sans texte est signalée et ignorée. Si Ollama ou le modèle échoue (erreur, mémoire insuffisante, réponse tronquée), le document est quand même produit : cette page et les suivantes gardent le texte de PaddleOCR, avec un avertissement.
 
 ### En ligne de commande
 

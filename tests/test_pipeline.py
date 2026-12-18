@@ -217,6 +217,63 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(self.workdirs(), [], "a cancelled run must not leave its work folder")
         self.assertFalse(self.output.exists())
 
+    def wait_for_file(self, name, timeout=20):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if any((folder / name).exists() for folder in self.workdirs()):
+                return True
+            time.sleep(0.05)
+        return False
+
+    def assert_cancelled_quickly(self, process):
+        started = time.monotonic()
+        os.killpg(process.pid, signal.SIGTERM)
+        out, _err = process.communicate(timeout=20)
+        self.assertLess(time.monotonic() - started, 3, "the cancellation must not wait for the step to end")
+        self.assertEqual(process.returncode, 130)
+        self.assertEqual(json.loads(out.decode().splitlines()[-1])["type"], "cancelled")
+        self.assertEqual(self.workdirs(), [], "a cancelled run must not leave its work folder")
+        self.assertFalse(self.output.exists())
+
+    def test_cancellation_during_paddleocr(self):
+        # The fake PaddleOCR, like Paddle, replaces the SIGTERM handler on
+        # import and spends 30 s per page: the pipeline must still stop at
+        # once and clean up.
+        process = self.run_pipeline("--no-llm", wait=False, FAKE_PADDLE_SLEEP=30)
+        self.assertTrue(self.wait_for_file("page-0002.png"), "the pipeline did not reach PaddleOCR")
+        time.sleep(1.0)
+        self.assert_cancelled_quickly(process)
+
+    def test_cancellation_during_llm(self):
+        with FakeOllama(delay=30) as ollama:
+            process = self.run_pipeline("--model", "gemma3:4b", ollama=ollama, wait=False)
+            self.assertTrue(self.wait_for_file("page-0002.txt"), "the pipeline did not reach the LLM step")
+            time.sleep(1.0)
+            self.assert_cancelled_quickly(process)
+
+    def test_truncated_ollama_answer_keeps_document(self):
+        with FakeOllama(responses=[FakeOllama.TRUNCATED]) as ollama:
+            code, events, err = self.run_pipeline("--model", "gemma3:4b", ollama=ollama)
+            self.assertEqual(len(ollama.requests), 1)
+        self.assertEqual(code, 0, err)
+        warnings = [e["message"] for e in events if e.get("level") == "warning"]
+        self.assertTrue(any("incomplète" in w for w in warnings), warnings)
+        self.assertIn("intclligence", self.output.read_text(encoding="utf-8"))
+
+    def test_output_path_is_a_folder(self):
+        self.output.mkdir()
+        code, events, _ = self.run_pipeline("--no-llm", "--overwrite")
+        self.assertEqual(code, 1)
+        self.assertIn("n'est pas un fichier", events[-1]["message"])
+        self.assertEqual(self.workdirs(), [], "nothing must start")
+
+    def test_ocrmypdf_temporary_files_stay_in_the_work_folder(self):
+        record = self.folder / "tmpdir.txt"
+        code, _events, err = self.run_pipeline("--no-llm", FAKE_TMPDIR_RECORD=record)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(Path(record.read_text()).is_relative_to(self.cache / "ocr" / "work"))
+        self.assertEqual(self.workdirs(), [])
+
     def test_bad_arguments(self):
         code, events, err = self.run_pipeline()  # neither --model nor --no-llm
         self.assertEqual(code, 2)

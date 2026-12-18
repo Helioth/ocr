@@ -4,6 +4,7 @@ import json
 import os
 import stat
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -13,13 +14,21 @@ class FakeOllama:
 
     ``models``: names returned by /api/tags.
     ``responses``: list of answers for /api/generate, used in order (the last
-    one is repeated).  An answer is a string (the generated text) or a tuple
-    ``(status, error_message)``.  ``requests`` records the JSON payloads.
+    one is repeated).  An answer is a string (the generated text), a tuple
+    ``(status, error_message)``, or ``TRUNCATED`` (the connection is closed
+    in the middle of the body).  ``delay``: seconds to wait before answering
+    /api/generate.  ``tags``: raw entries for /api/tags (instead of
+    ``models``).  ``requests`` records the JSON payloads.
     """
 
-    def __init__(self, models=("gemma3:4b", "qwen3:0.6b"), responses=('{"corrections": []}',)):
+    TRUNCATED = "truncated"
+
+    def __init__(self, models=("gemma3:4b", "qwen3:0.6b"), responses=('{"corrections": []}',),
+                 delay=0.0, tags=None):
         self.models = list(models)
+        self.tags = tags
         self.responses = list(responses)
+        self.delay = delay
         self.requests = []
         fake = self
 
@@ -37,7 +46,8 @@ class FakeOllama:
 
             def do_GET(self):
                 if self.path == "/api/tags":
-                    self._send(200, {"models": [{"name": m, "model": m} for m in fake.models]})
+                    tags = fake.tags if fake.tags is not None else [{"name": m, "model": m} for m in fake.models]
+                    self._send(200, {"models": tags})
                 else:
                     self._send(404, {"error": "not found"})
 
@@ -49,12 +59,23 @@ class FakeOllama:
                     self._send(404, {"error": "not found"})
                     return
                 answer = fake.responses[min(len(fake.requests) - 1, len(fake.responses) - 1)]
+                time.sleep(fake.delay)
+                if answer == FakeOllama.TRUNCATED:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", "1000")
+                    self.end_headers()
+                    self.wfile.write(b'{"response": "{\\"corr')
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
                 if isinstance(answer, tuple):
                     self._send(answer[0], {"error": answer[1]})
                 else:
                     self._send(200, {"model": payload.get("model"), "response": answer, "done": True})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True  # do not wait for a delayed answer on shutdown
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
@@ -80,7 +101,12 @@ def make_fake_tools(folder, python):
     FAKE_MISSPELLED (JSON list of words unknown to the fake enchant-2),
     FAKE_ENCHANT_MISSING (comma-separated dictionaries reported missing),
     FAKE_OCRMYPDF_FAIL (exit with an error), FAKE_PAGE_TEXTS (JSON list: the
-    lines recognised on each page; a missing page has no text).
+    lines recognised on each page; a missing page has no text),
+    FAKE_TMPDIR_RECORD (file where ocrmypdf writes the TMPDIR it received),
+    FAKE_PADDLE_SLEEP (seconds per page in PaddleOCR).
+    Like the real Paddle, the fake PaddleOCR replaces the SIGTERM handler
+    when it is imported and fails if it is called from a thread other than
+    the one that created it.
     Returns ``(bin_dir, python_path_dir)``.
     """
     folder = Path(folder)
@@ -102,6 +128,10 @@ time.sleep(float(os.environ.get('FAKE_OCRMYPDF_SLEEP', '0')))
 if os.environ.get('FAKE_OCRMYPDF_FAIL'):
     print('PriorOcrFoundError: fake failure')
     sys.exit(6)
+temporary = os.environ.get('TMPDIR', '/tmp')
+if os.environ.get('FAKE_TMPDIR_RECORD'):
+    open(os.environ['FAKE_TMPDIR_RECORD'], 'w').write(temporary)
+open(os.path.join(temporary, 'ocrmypdf.io.fake'), 'w').write('page images')
 shutil.copyfile(sys.argv[-2], sys.argv[-1])
 """)
     _write_executable(bin_dir / "unpaper", header)
@@ -124,13 +154,19 @@ page = args[args.index('-f') + 1]
 open(args[-1] + '.png', 'w').write('page ' + page)
 """)
     (module_dir / "paddleocr" / "__init__.py").write_text("""
-import json, os, re
+import json, os, re, signal, threading, time
+
+signal.signal(signal.SIGTERM, signal.SIG_DFL)  # like Paddle's C++ handler: dies at once
 
 class PaddleOCR:
     def __init__(self, **kwargs):
         self.texts = json.loads(os.environ.get('FAKE_PAGE_TEXTS', '[]'))
+        self.thread = threading.get_ident()
 
     def predict(self, path):
+        if threading.get_ident() != self.thread:
+            raise RuntimeError('std::exception')  # oneDNN predictor used from another thread
+        time.sleep(float(os.environ.get('FAKE_PADDLE_SLEEP', '0')))
         page = int(re.search(r'page-(\\d+)', path).group(1))
         lines = self.texts[page - 1] if page <= len(self.texts) else []
         boxes = [[10, 100 + 80 * i, 500, 130 + 80 * i] for i in range(len(lines))]

@@ -29,6 +29,7 @@ success, 1 error, 2 invalid arguments, 130 cancelled.
 import argparse
 import json
 import os
+import queue
 import shutil
 import signal
 import subprocess
@@ -106,30 +107,40 @@ def install_signal_handlers():
     signal.signal(signal.SIGINT, _raise_cancelled)
 
 
-def run_interruptible(function, *args):
-    """Run ``function`` in a worker thread and return its result.
+class PaddleThread:
+    """The one thread in which PaddleOCR is created and always called.
 
-    PaddleOCR spends tens of seconds in C++ code; Python signal handlers only
-    run in the main thread between bytecodes, so a SIGTERM would wait until
-    the call returns.  The main thread waits here in short slices instead,
-    so a cancellation is handled at once (the worker is abandoned; the
-    process exits right after the clean-up, see main()).
+    PaddleOCR spends tens of seconds per page in C++ code, and Python signal
+    handlers only run in the main thread between bytecodes: called from the
+    main thread, a SIGTERM would wait for the page to end.  The work is done
+    here instead while the main thread waits in short slices, so that a
+    cancellation is handled at once (the thread is then abandoned and the
+    process exits right after the clean-up, see main()).  The Paddle
+    predictor must stay in a single thread: its CPU back-end (oneDNN) fails
+    with « std::exception » when called from another thread.
     """
-    outcome = {}
 
-    def worker():
-        try:
-            outcome["value"] = function(*args)
-        except BaseException as exc:  # handed over to the main thread
-            outcome["error"] = exc
+    def __init__(self):
+        self.tasks = queue.Queue()
+        threading.Thread(target=self._loop, daemon=True, name="paddleocr").start()
 
-    thread = threading.Thread(target=worker, daemon=True)
-    thread.start()
-    while thread.is_alive():
-        thread.join(0.2)
-    if "error" in outcome:
-        raise outcome["error"]
-    return outcome["value"]
+    def _loop(self):
+        while True:
+            function, args, box, done = self.tasks.get()
+            try:
+                box["value"] = function(*args)
+            except BaseException as exc:  # handed over to the main thread
+                box["error"] = exc
+            done.set()
+
+    def call(self, function, *args):
+        box, done = {}, threading.Event()
+        self.tasks.put((function, args, box, done))
+        while not done.wait(0.2):
+            pass
+        if "error" in box:
+            raise box["error"]
+        return box["value"]
 
 
 def _tail(text, lines=15):
@@ -216,8 +227,8 @@ def render_page(pdf, page, work):
     return png
 
 
-def load_paddle():
-    """Import PaddleOCR (main thread) and load its models (interruptible)."""
+def load_paddle(worker):
+    """Import PaddleOCR (main thread) and load its models in ``worker``."""
     os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
     try:
         from paddleocr import PaddleOCR
@@ -234,7 +245,7 @@ def load_paddle():
     except (ImportError, AttributeError):
         pass
     install_signal_handlers()
-    return run_interruptible(lambda: PaddleOCR(
+    return worker.call(lambda: PaddleOCR(
         use_doc_orientation_classify=False,
         use_doc_unwarping=False,
         use_textline_orientation=False,
@@ -242,8 +253,8 @@ def load_paddle():
     ))
 
 
-def recognise(ocr, png):
-    result = run_interruptible(ocr.predict, str(png))
+def recognise(worker, ocr, png):
+    result = worker.call(ocr.predict, str(png))
     if not result:
         return ""
     page = result[0]
@@ -404,11 +415,12 @@ def run(args, report):
         # -- 3. PaddleOCR ------------------------------------------------
         report.stage(3, total_stages, "Reconnaissance du texte (PaddleOCR)")
         report.log("Initialisation de PaddleOCR…")
-        ocr = load_paddle()
+        paddle_thread = PaddleThread()
+        ocr = load_paddle(paddle_thread)
         report.advance(WEIGHT_PADDLE_INIT)
         raw_pages = []
         for page, png in enumerate(images, 1):
-            text = recognise(ocr, png)
+            text = recognise(paddle_thread, ocr, png)
             (work / f"page-{page:04d}.txt").write_text(text + "\n", encoding="utf-8")
             if not text.strip():
                 report.warn(f"Page {page} : aucun texte reconnu (page blanche ou image seule).")

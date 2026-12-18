@@ -116,8 +116,22 @@ class UpdateTest(unittest.TestCase):
         (self.dev / "install.sh").write_text("echo boom >&2; exit 3\n")
         self.publish()
         result = ocr_update.check(self.installed)
-        with self.assertRaisesRegex(ocr_update.UpdateError, "boom"):
+        with self.assertRaisesRegex(ocr_update.UpdateError, "boom") as caught:
             ocr_update.apply(self.installed, result)
+        self.assertTrue(caught.exception.code_updated, "the new code is in place: a restart is useful")
+        self.assertEqual((self.installed / "feature.txt").read_text(), "new\n")
+
+    def test_git_timeout_becomes_update_error(self):
+        self.publish()
+        with mock.patch.object(ocr_update.subprocess, "run",
+                               side_effect=subprocess.TimeoutExpired(["git"], 30)):
+            with self.assertRaisesRegex(ocr_update.UpdateError, "délai dépassé"):
+                ocr_update._is_ancestor(self.installed, "a", "b")
+        result = ocr_update.check(self.installed)
+        with self.assertRaises(ocr_update.UpdateError) as caught:
+            with mock.patch.object(ocr_update, "modified_files", return_value=["x"]):
+                ocr_update.apply(self.installed, result)
+        self.assertFalse(caught.exception.code_updated)
 
     def test_unreachable_remote(self):
         run("git", "remote", "set-url", "origin", str(self.remote) + "-absent", cwd=self.installed)

@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -187,6 +188,102 @@ class GuiTest(unittest.TestCase):
         self.answer = True
         self.assertFalse(window.on_delete())
         self.assertIsNotNone(process.poll(), "the conversion must be stopped")
+
+    def test_model_list_failure_never_blocks(self):
+        with mock.patch.object(ocr_app.ocr_ollama, "list_models", side_effect=RuntimeError("boum")):
+            window = self.window(self.pdf)
+        self.assertEqual([row[1] for row in window.model_combo.get_model()], [ocr_app.NO_MODEL_ID])
+        self.assertIn("boum", self.log_text(window))
+        self.assertTrue(window.start_button.get_sensitive())
+        self.assertTrue(window.refresh_button.get_sensitive())
+
+    def test_controls_disabled_while_models_load(self):
+        release = threading.Event()
+
+        def slow_list(*_args, **_kwargs):
+            release.wait(10)
+            return ["gemma3:4b"]
+
+        with mock.patch.object(ocr_app.ocr_ollama, "list_models", side_effect=slow_list):
+            window = ocr_app.OcrWindow(initial_pdf=self.pdf)
+            self.addCleanup(window.destroy)
+            window.show_all()
+            pump(lambda: False, timeout=0.3)
+            for widget in (window.model_combo, window.refresh_button, window.start_button):
+                self.assertFalse(widget.get_sensitive())
+            release.set()
+            self.assertTrue(pump(lambda: not window.models_loading))
+        self.assertTrue(window.model_combo.get_sensitive())
+        self.assertTrue(window.start_button.get_sensitive())
+
+    def test_forced_no_model_is_not_remembered(self):
+        ocr_app.save_settings({"last_model": "llama3.2:3b"})
+        with mock.patch.dict(os.environ, {"OLLAMA_HOST": "http://127.0.0.1:9"}):
+            window = self.window(self.pdf)
+        window.start()
+        self.assertTrue(pump(lambda: not window.running))
+        self.assertEqual(json.loads(ocr_app.SETTINGS_FILE.read_text())["last_model"], "llama3.2:3b")
+        self.assertEqual(self.window().selected_model(), "llama3.2:3b")
+
+    def test_written_text_counts_even_if_the_exit_is_disturbed(self):
+        os.environ["FAKE_MODE"] = "done_then_fail"
+        window = self.window(self.pdf)
+        window.start()
+        self.assertTrue(pump(lambda: not window.running))
+        self.assertEqual(window.stage_label.get_text(), "Terminé.")
+        self.assertEqual(self.messages, [])
+        self.assertTrue(window.open_button.get_sensitive())
+
+    def test_killed_pipeline_work_folder_is_removed(self):
+        os.environ["FAKE_MODE"] = "stubborn"
+        workdir = ocr_app.WORK_ROOT / f"test-{os.getpid()}-{time.monotonic_ns()}"
+        os.environ["FAKE_WORKDIR"] = str(workdir)
+        self.addCleanup(os.environ.pop, "FAKE_WORKDIR", None)
+        window = self.window(self.pdf)
+        with mock.patch.object(ocr_app, "KILL_DELAY_MS", 300):
+            window.start()
+            self.assertTrue(pump(lambda: workdir.is_dir() and window.progress.get_fraction() > 0))
+            window.cancel()
+            self.assertTrue(pump(lambda: not window.running, timeout=10))
+        self.assertEqual(window.stage_label.get_text(), "Annulé.")
+        self.assertFalse(workdir.exists(), "the GUI must remove the folder of a killed pipeline")
+
+    def test_output_path_is_a_folder(self):
+        self.output.mkdir()
+        window = self.window(self.pdf)
+        window.start()
+        self.assertFalse(window.running)
+        self.assertIn("n'est pas un fichier", self.messages[0][1])
+
+    def test_update_unexpected_errors_never_leave_the_window_busy(self):
+        window = self.window()
+        with mock.patch.object(ocr_update, "check", side_effect=RuntimeError("inattendu")):
+            window.check_update()
+            self.assertTrue(pump(lambda: not window.update_busy))
+        self.assertIn("Erreur inattendue", self.messages[-1][1])
+        self.assertTrue(window.update_button.get_sensitive())
+        checked = ocr_update.UpdateCheck(branch="main", local="a", remote="b", commits=["x"], remote_version="1.1.0")
+        with mock.patch.object(ocr_update, "check", return_value=checked), \
+                mock.patch.object(ocr_update, "apply", side_effect=KeyError("y")):
+            window.check_update()
+            self.assertTrue(pump(lambda: not window.update_busy))
+        self.assertIn("Erreur inattendue", self.messages[-1][1])
+        self.assertTrue(window.start_button.get_sensitive() or window._current_pdf() is None)
+
+    def test_update_installed_but_launcher_failed_still_offers_restart(self):
+        window = self.window()
+        checked = ocr_update.UpdateCheck(branch="main", local="a", remote="b", commits=["x"], remote_version="1.1.0")
+        restarted = []
+        window.restart = lambda: restarted.append(True)
+        failure = ocr_update.UpdateError("install.sh : boum", code_updated=True)
+        with mock.patch.object(ocr_update, "check", return_value=checked), \
+                mock.patch.object(ocr_update, "apply", side_effect=failure):
+            window.check_update()
+            self.assertTrue(pump(lambda: not window.update_busy))
+        self.assertIn("install.sh : boum", self.messages[-1][1])
+        self.assertEqual(self.questions[-1][2], "Redémarrer")
+        self.assertEqual(restarted, [True])
+        self.assertIn("installée", window.update_status.get_text())
 
     def test_versions_tab(self):
         window = self.window()

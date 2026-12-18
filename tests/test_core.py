@@ -263,6 +263,8 @@ class MiscTest(unittest.TestCase):
         self.assertEqual(ocr_core.output_path_for("/a/b/DOC.PDF"), Path("/a/b/DOC.txt"))
         self.assertEqual(ocr_core.output_path_for("/a/b/sans_extension"), Path("/a/b/sans_extension.txt"))
         self.assertEqual(ocr_core.output_path_for("/a/v1.2.pdf"), Path("/a/v1.2.txt"))
+        self.assertEqual(ocr_core.output_path_for("/a/Rapport v2.0 final"), Path("/a/Rapport v2.0 final.txt"))
+        self.assertEqual(ocr_core.output_path_for("/a/notes.txt"), Path("/a/notes.txt.txt"))
 
 
 if __name__ == "__main__":

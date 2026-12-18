@@ -1,6 +1,8 @@
 """Stand-in for ocr_pipeline.py used by the GUI tests.
 
-FAKE_MODE: success (default), error, slow (runs until SIGTERM), crash.
+FAKE_MODE: success (default), error, slow (runs until SIGTERM), crash,
+done_then_fail (writes the text, reports it, then exits with code 1),
+stubborn (creates FAKE_WORKDIR, reports it and ignores SIGTERM).
 FAKE_ARGV_FILE: if set, the command-line arguments are written there (JSON).
 """
 
@@ -29,6 +31,13 @@ def main():
         sys.exit(130)
 
     signal.signal(signal.SIGTERM, cancelled)
+    if mode == "stubborn":
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        os.makedirs(os.environ["FAKE_WORKDIR"])
+        emit("workdir", path=os.environ["FAKE_WORKDIR"])
+        emit("progress", fraction=0.1)
+        time.sleep(60)
+        return 0
     emit("log", level="info", message="PDF : fake.pdf — 2 page(s)")
     emit("stage", number=1, total=5, label="Prétraitement OCRmyPDF")
     emit("progress", fraction=0.25)
@@ -48,7 +57,7 @@ def main():
     with open(output, "w", encoding="utf-8") as handle:
         handle.write("texte\n")
     emit("done", output=output, pages=2, characters=6, footers=1, page_numbers=1, corrections=3, seconds=0.2)
-    return 0
+    return 1 if mode == "done_then_fail" else 0
 
 
 if __name__ == "__main__":
