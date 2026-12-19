@@ -1,5 +1,13 @@
 # Historique des versions — OCR
 
+## 1.0.6 — 19 décembre 2026
+
+Protection des noms de personnes : tous les cas avec titre, suite au septième audit.
+
+- Depuis le mot visé, l'outil remonte les prénoms, les autres noms, les particules (de, du, von, van…) et les liaisons de liste (« et », virgule) jusqu'à trouver un titre ou une initiale. Sont désormais protégés : « selon madame Piguet » (titre en minuscules), « M. de Piguet », « MM. Galland et Piguet », « J. Piguet », « J.-M. Piguet », « Mme von Piguet ». Un mot ordinaire ou une fin de phrase arrête la remontée : « le Comité de Direction et Lcs chefs » reste corrigé en « Les ».
+- Les titres abrégés doivent être écrits exactement ainsi : « MS » (Microsoft) n'est plus confondu avec « Ms ».
+- Le test des cas réels compte 111 propositions (49 bonnes réparations, 62 modifications à refuser).
+
 ## 1.0.5 — 19 décembre 2026
 
 Protection des noms de personnes complétée, suite au sixième audit.

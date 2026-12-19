@@ -124,6 +124,8 @@ GOOD = [
     ('A) Dircctive générale', 'Dircctive', 'Directive'),
     ('sur 3 m Lcs chefs', 'Lcs', 'Les'),
     ('à Lausanne. Comité clos. Le Cornité décide', 'Cornité', 'Comité'),
+    ('le Comité de Direction et Lcs chefs', 'Lcs', 'Les'),
+    ('à Lausanne. Lcs chefs', 'Lcs', 'Les'),
 ]
 
 BAD = [
@@ -178,6 +180,15 @@ BAD = [
     ("Rachat d'actions. Selon Maître Rochat ici", 'Rochat', 'Rachat'),
     ('Le service de Piquet. Selon Mme Anne Piguet ici', 'Piguet', 'Piquet'),
     ('Le service de Piquet. Selon Dr Jean-Marc Piguet ici', 'Piguet', 'Piquet'),
+    ('Le service de Piquet. Selon madame Piguet ici', 'Piguet', 'Piquet'),
+    ('Le service de Piquet. Selon monsieur Piguet ici', 'Piguet', 'Piquet'),
+    ('Le service de Piquet. Selon M. de Piguet ici', 'Piguet', 'Piquet'),
+    ('Le service de Piquet. Selon MM. Galland et Piguet ici', 'Piguet', 'Piquet'),
+    ('Le service de Piquet. Signé J. Piguet ici', 'Piguet', 'Piquet'),
+    ('Le service de Piquet. Signé J.-M. Piguet ici', 'Piguet', 'Piquet'),
+    ('Le service de Piquet. Selon Mme Dupont-Piguet ici', 'Dupont-Piguet', 'Dupont-Piquet'),
+    ('Le service de Piquet. Selon Mme von Piguet ici', 'Piguet', 'Piquet'),
+    ('Le service de Piquet. Selon M. Galland, Piguet ici', 'Piguet', 'Piquet'),
     ('selon Mme Galland ici. Galant', 'Galland', 'Galant'),
     ("valeurs mobilières Exercicc d'une influence", 'Exercicc', 'Exercice'),
 ]

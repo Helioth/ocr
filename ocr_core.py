@@ -314,11 +314,16 @@ _FUNCTION_WORDS = {
     "avec", "sans", "pendant", "notamment", "son", "sa", "ses", "leur", "leurs", "cela", "ceci", "aucun",
     "aucune", "dès", "depuis", "mais", "ou", "et",
 }
-# Titles before a person's name (written with a capital): the names after
-# them are never changed.
-_TITLES = {"m", "mm", "mme", "mmes", "mlle", "mlles", "me", "dr", "pr", "prof", "mgr", "mr", "mrs", "ms",
-           "monsieur", "madame", "mademoiselle", "messieurs", "mesdames", "mesdemoiselles", "maître",
-           "maitre", "docteur", "professeur"}
+# Titles before a person's name: the names after them are never changed.
+# Abbreviations must be written exactly so (« Ms », not « MS »); written-out
+# titles count in any case (« selon madame Piguet »).
+_SHORT_TITLES = {"M", "MM", "Mme", "Mmes", "Mlle", "Mlles", "Me", "Dr", "Pr", "Prof", "Mgr", "Mr", "Mrs", "Ms"}
+_LONG_TITLES = {"monsieur", "madame", "mademoiselle", "messieurs", "mesdames", "mesdemoiselles", "maître",
+                "maitre", "docteur", "professeur"}
+# Name particles (« M. de Piguet », « Mme von Allmen ») and the links of a
+# list of names (« MM. Galland et Piguet »), stepped over towards the title.
+_NAME_PARTICLES = {"de", "d'", "d’", "du", "des", "la", "von", "van", "der", "den", "di", "da", "del", "della",
+                   "et", "&", ","}
 # One-letter French words that are not parts of identifiers (« à10 jours »).
 _ONE_LETTER_WORDS = {"à", "a", "y"}
 
@@ -403,25 +408,43 @@ def _letter_budget(letters):
     return 2 + len(letters) // 8
 
 
-def _after_title(before):
-    """Is a word preceded by ``before`` part of a name introduced by a title?
+_NAME_CHAIN_ITEM = re.compile(r"([^\W\d_]+(?:[-'’][^\W\d_]+)*['’]?|[,&])(\.?)\s*$")
 
-    « M. Piguet », « M.Piguet », « Madame Piguet », and the surname after
-    first names: « Mme Anne Piguet », « Dr Jean-Marc Piguet ».
+
+def _after_title(before):
+    """Is a word preceded by ``before`` part of a name introduced by a title
+    or an initial?
+
+    Walking back word by word, first names, other names, particles and the
+    links of a list are stepped over until a title or an initial is found:
+    « M. Piguet », « M.Piguet », « selon madame Piguet », « Mme Anne
+    Piguet », « Dr Jean-Marc Piguet », « M. de Piguet », « MM. Galland et
+    Piguet », « J. Piguet ».  An ordinary word or the end of a sentence
+    stops the walk: « le Comité de Direction et Lcs chefs » has no title.
     """
-    text = before
-    for _ in range(4):  # the title, or up to three first names before it
-        match = re.search(r"([^\W\d_]+(?:-[^\W\d_]+)*)(\.?)\s*$", text)
-        if not match or not match.group(1)[0].isupper():
+    text = before[-300:]
+    for _ in range(8):
+        match = _NAME_CHAIN_ITEM.search(text)
+        if not match:
             return False
-        if match.group(1).casefold() in _TITLES:
+        word, dot = match.groups()
+        if word in _SHORT_TITLES or word.casefold() in _LONG_TITLES:
             return True
-        if match.group(2):  # « Lausanne. Piguet »: a sentence ended there
+        if dot and len(word) == 1 and word.isupper():  # an initial: « J. Piguet »
+            return True
+        if dot:  # « Lausanne. Piguet »: a sentence ended there
+            return False
+        if word.casefold() not in _NAME_PARTICLES and not word[0].isupper():
             return False
         text = text[:match.start(1)]
-        if not text[-1:].isspace():
+        if text and not (text[-1].isspace() or word in ",&"):
             return False
     return False
+
+
+def _looks_like_name(word):
+    """Capitalised, possibly after an elided particle: « Piguet », « d'Arcy »."""
+    return word[0].isupper() or bool(re.match(r"[dD]['’][^\W\d_]", word) and word[2].isupper())
 
 
 def _word_count(page, word):
@@ -500,10 +523,10 @@ def _ocr_repair_problem(find, replace, unknown_words, page=None):
             return "supprime du texte"
         origin.update({j: ("changed", i1) for j in range(j1, j2)})
         names = [t[0] for t in find_tokens[i1:i2]
-                 if t[1] == "word" and t[0][0].isupper() and not _is_protected(t[0])
+                 if t[1] == "word" and _looks_like_name(t[0]) and not _is_protected(t[0])
                  and not _starts_sentence(context + find[:t[3]])]
         titled = [t[0] for t in find_tokens[i1:i2]
-                  if t[1] == "word" and t[0][0].isupper() and _after_title(context + find[:t[3]])]
+                  if t[1] == "word" and _looks_like_name(t[0]) and _after_title(context + find[:t[3]])]
         if titled:
             return f"modifierait un nom propre ({titled[0]}, après un titre)"
         if names and not _name_repair_allowed(names, replace_tokens[j1:j2], page):
