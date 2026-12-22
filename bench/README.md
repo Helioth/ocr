@@ -13,7 +13,7 @@ Le corpus est **entièrement synthétique** : des documents administratifs fran�
 | `metrics.py` | Métriques (CER, WER, ordre de lecture, sauts de ligne, pieds de page restants) |
 | `run_tool.py` | Lance le vrai outil (`ocr_pipeline.py`) sur les PDF du corpus, un processus par document comme l'interface |
 | `score.py` | Note les textes livrés (`--delivered`) ou rejoue la mise en page sur les résultats bruts de PaddleOCR (`--raw`) |
-| `collect_raw.py` | Résultats bruts de PaddleOCR avec d'autres réglages (comparaisons) |
+| `collect_raw.py` | Résultats bruts de PaddleOCR sans passer par l'outil, avec les réglages de la 1.1.0 (`final`), de la 1.0.6 sans OCRmyPDF (`v106`) ou en pleine résolution avec orientation (`fullres_orient`) |
 | `run_llm.py` | Mesure de l'étape de correction LLM facultative |
 | `freeze_quality_data.py` | Gèle quelques pages pour le test de qualité (`tests/test_quality.py`) |
 
@@ -101,7 +101,7 @@ Temps mesurés pendant la même série (17 documents de 2 pages, 4 fils, `nice -
 
 ## Choix mesurés
 
-Documents A à C, mise en page de la 1.1.0 (sans la correction des accents, ajoutée ensuite) dans tous les cas ; CER en % ; temps de PaddleOCR par page sous charge (fort). La page à l'envers est C fort p2.
+Documents A à C, mise en page de la 1.1.0 (sans la correction des accents, ajoutée ensuite) dans tous les cas ; la ligne retenue vient de `collect_raw.py`, les autres des résultats bruts de PaddleOCR produits pendant l'audit du 21 décembre 2026 (variantes avec OCRmyPDF, dont les scripts ne sont pas repris ici) ; CER en % ; temps de PaddleOCR par page sous charge (fort). La page à l'envers est C fort p2.
 
 | Réglage | CER moyen | CER fort, 5 pages à l'endroit | CER de la page à l'envers | s/page | Décision |
 | --- | --- | --- | --- | --- | --- |
