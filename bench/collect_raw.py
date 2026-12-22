@@ -2,8 +2,16 @@
 """Run PaddleOCR on the corpus pages and keep its raw output (no layout).
 
 Run with the PaddleOCR venv Python:
-    nice -n 19 ~/paddleocr/.venv/bin/python bench/collect_raw.py --out RESULTS [--levels moyen,fort]
-        [--docs A,B] [--variant v111] [--threads 4]
+    nice -n 19 ~/paddleocr/.venv/bin/python bench/collect_raw.py --out RESULTS [--all [--levels moyen,fort]
+        [--docs A,B]] [--variant v111] [--threads 4] [--cache DIR | --no-cache]
+
+By default only the quick set of five pages is read (bench/quick_set.py,
+about 4 minutes), scored with ``score.py --raw RESULTS/v111 --corpus
+RESULTS/corpus``; ``--all`` reads the whole corpus (80 pages, an hour).
+
+PaddleOCR's results are taken from the cache of the bench when the same
+image was already read with the same settings and versions (--cache, see
+bench/README.md); --no-cache reads every page again.
 
 Each page is rendered as the tool renders it (pdftoppm, 300 DPI, no other
 pre-processing) and given to PaddleOCR with the tool's settings (variant
@@ -25,6 +33,15 @@ from pathlib import Path
 
 BENCH = Path(__file__).resolve().parent
 sys.path.insert(0, str(BENCH.parent))
+CACHE_VARIABLE = "OCR_PADDLE_CACHE"  # ocr_pipeline.PADDLE_CACHE_VARIABLE
+sys.path.insert(0, str(BENCH))
+import quick_set  # noqa: E402
+
+
+def default_cache():
+    """The cache of the bench: OCR_PADDLE_CACHE, or ocr-bench/paddle in the user's cache folder."""
+    home = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return os.environ.get(CACHE_VARIABLE) or str(Path(home) / "ocr-bench" / "paddle")
 
 BASE = dict(use_doc_orientation_classify=False, use_doc_unwarping=False, use_textline_orientation=False, lang="fr")
 VARIANTS = {
@@ -58,15 +75,20 @@ def main():
     parser.add_argument("--skip-existing", action="store_true")
     parser.add_argument("--median", default="auto", choices=("auto", "always", "never"),
                         help="3 × 3 median filter: as the tool decides (auto), on every page, or never")
+    parser.add_argument("--cache", default=default_cache(), help="cache of PaddleOCR results (bench/README.md)")
+    parser.add_argument("--no-cache", action="store_true", help="read every page with PaddleOCR again")
+    quick_set.add_arguments(parser)
     args = parser.parse_args()
-    pdfs = [p for p in sorted((Path(args.corpus) / "pdf").glob("*.pdf"))
-            if p.stem.split("_")[0] in args.docs.split(",") and p.stem.rsplit("_", 1)[1] in args.levels.split(",")]
+    pdfs, corpus = quick_set.selected_pdfs(args, args.out)
     os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
-    from paddleocr import PaddleOCR
+    if args.no_cache:
+        os.environ.pop(CACHE_VARIABLE, None)
+    else:
+        os.environ[CACHE_VARIABLE] = args.cache
     import ocr_pipeline
-    params = dict(BASE, **VARIANTS[args.variant], cpu_threads=args.threads)
-    ocr = PaddleOCR(**params)
-    print(f"PaddleOCR {params}", flush=True)
+    engine = ocr_pipeline.Engine(args.threads, settings=dict(BASE, **VARIANTS[args.variant]))
+    predict = engine.predict  # PaddleOCR loaded at the first image not in the cache
+    print(f"PaddleOCR {engine.settings}, cache {'off' if args.no_cache else args.cache}", flush=True)
     for pdf in pdfs:
         name = args.variant if args.median == "auto" else f"{args.variant}-median-{args.median}"
         target = Path(args.out) / name / pdf.stem
@@ -82,9 +104,9 @@ def main():
                 if filtered:
                     png = ocr_pipeline.median_filtered(png)
                 if args.variant in CHECKED:
-                    data = ocr_pipeline.read_page(ocr.predict, png)
+                    data = ocr_pipeline.read_page(predict, png)
                 else:
-                    data = ocr_pipeline.raw_result(ocr.predict(str(png))[0])
+                    data = ocr_pipeline.raw_result(predict(str(png))[0])
                 data["seconds"] = round(time.monotonic() - started, 2)
                 data["median"] = filtered
                 data["noise"] = {"grain": round(grain, 2), "specks": round(specks, 1)}
@@ -93,6 +115,9 @@ def main():
                       f"{', turn of %s° rejected' % data['rejected_angle'] if data.get('rejected_angle') else ''}",
                       flush=True)
         (target / "done").write_text("")
+    if engine.cache is not None:
+        print(f"cache: {engine.cache.hits} images read from it, {engine.cache.misses} read by PaddleOCR", flush=True)
+    print(f"score: python3 bench/score.py --raw {Path(args.out) / name} --corpus {corpus}", flush=True)
 
 
 if __name__ == "__main__":

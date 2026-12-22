@@ -305,6 +305,18 @@ class RepairAccentsTest(unittest.TestCase):
     def test_names_after_a_title_and_acronyms_are_left(self):
         self.assertEqual(self.repair("Pour M. Mûller, la FÍNMA.\n")[1], {})
 
+    def test_signs_foreign_to_french(self):
+        # A sign above a letter is an accent read in the wrong direction
+        # (« oú »: « où », not « ou »); below, a stain under the letter
+        # (« nę »: « ne », not « né »); a letter next to the stain may be
+        # spoilt too, in a long word.
+        self.KNOWN = self.KNOWN | {"ou", "où", "ne", "né", "votre", "environ", "clôtures", "pension"}
+        texts, fixes = self.repair("Il dit oú il nę voit rien, votrę pensioń ębviron ; clótures.\n")
+        self.assertEqual(fixes, {"oú": "où", "nę": "ne", "votrę": "votre", "pensioń": "pension",
+                                 "ębviron": "environ", "clótures": "clôtures"})
+        self.assertEqual(ocr_core.foreign_variants("Łódź")[0], "Łodz")  # « Ł » has no base letter
+        self.assertEqual(ocr_core.foreign_variants("été"), (None, set(), set()))
+
     def test_exact_text_of_a_digital_pdf_is_left(self):
         def page(text, **extra):
             return {"texts": [text], "scores": [0.99], "boxes": [[300, 1700, 300 + 30 * len(text), 1750]],
@@ -395,18 +407,32 @@ class SpeckDotTest(unittest.TestCase):
     def test_without_dictionaries_nothing_changes(self):
         self.assertEqual(ocr_core.drop_speck_dots("qui.suit pour.la", None), ("qui.suit pour.la", 0))
 
+    def test_glued_words_in_a_sentence_or_a_name(self):
+        # After a function word, two words glued by a dot are a sentence;
+        # after a noun, a file or site name.
+        self.WORDS = self.WORDS | {"terrasse", "couverte", "institutions", "comparables", "fichier", "budget",
+                                   "final", "site", "ville", "parmi", "sur"}
+        self.assertEqual(ocr_core.drop_speck_dots("sur la terrasse.couverte, parmi les institutions.comparables",
+                                                  self.known),
+                         ("sur la terrasse couverte, parmi les institutions comparables", 2))
+        for kept in ("le fichier budget.final est joint", "le site ville.sion"):
+            self.assertEqual(ocr_core.drop_speck_dots(kept, self.known), (kept, 0))
+
 
 class NumberRepairTest(unittest.TestCase):
     """Digits read as letters (old-style figures of Garamond, Georgia…)."""
 
     def test_letters_read_for_digits_are_replaced(self):
         cases = {"2o2s": "2025", "2o25": "2025", "53o": "530", "384I2": "38412", "I402": "1402",
-                 "I448": "1448", "4I": "41", "384l2": "38412", "(2O25)": "(2025)", "2s5": "255",
+                 "I448": "1448", "4I %": "41 %", "384l2": "38412", "(2O25)": "(2025)", "2s5": "255",
                  "38'4I2": "38'412", "CHF 1'4o2.5o.": "CHF 1'402.50.", "le 2o.o3.2o26,": "le 20.03.2026,",
                  # 1.1.2: zeros of the groups of three, numbers of digits and o only, percentages
                  "CHF 212 ooo,": "CHF 212 000,", "doté de CHF 75o ooo, qui": "doté de CHF 750 000, qui",
                  "plus de 2 6oo heures": "plus de 2 600 heures", "CHF 4 85o 000 ;": "CHF 4 850 000 ;",
-                 "la moyenne de 1i % observée": "la moyenne de 11 % observée", "i1%": "11%", "1oo": "100"}
+                 "la moyenne de 1i % observée": "la moyenne de 11 % observée", "i1%": "11%", "1oo": "100",
+                 # 1.1.3: a letter first in a group of a number written with spaces, zeros after « / »
+                 "Dons\t350 780\t384 I20": "Dons\t350 780\t384 120", "Frais\tI01 210\t104 970": "Frais\t101 210\t104 970",
+                 "CHF 5/oo0.00": "CHF 5/000.00"}
         for wrong, right in cases.items():
             self.assertEqual(ocr_core.repair_numbers(wrong)[0], right, wrong)
         text, fixes = ocr_core.repair_numbers("En 2o2s, 53o dossiers (I402 en 2o24).")
@@ -417,11 +443,14 @@ class NumberRepairTest(unittest.TestCase):
         kept = ("1er 2e 3es XIIe 10h30 A4 m2 m³ CO2 H2O 4x4 MP3 B2B 3D 5G 2CV F-35 E10 S1 O2 12l 5l 1990s "
                 "COVID-19 N95 U2 R2D2 4G A320 B737 K2 T1 Li-Ion km2 kWh 100km 50cl 2l 1o IIe XXIe iOS v2 V8 "
                 "C14 U235 SO2 IS0 I2C SiO2 Il p.II II 3e 1re 2nde 21e 6P Pb210 H1N1 Z3 ISO-9001 l'an 2025 "
-                "www.vs.ch 1.5 3.2.1 10'000 1'234.50 1/2 12:30 n°3 sol soi los Is so lo Io i7 i5 ooo Oo").split()
+                "www.vs.ch 1.5 3.2.1 10'000 1'234.50 1/2 12:30 n°3 sol soi los Is so lo Io i7 i5 ooo Oo "
+                # 1.1.3: a letter before the first digit is a code; « I » needs two digits like « O »
+                "I1 I2 I0 0I 1I O12 i10 ISO9001 S10 IR15 IC5 IO.5 OSo").split()
         self.assertGreaterEqual(len(kept), 50)
         for token in kept:
             self.assertEqual(ocr_core.repair_numbers(token), (token, []), token)
-        for phrase in ("page 1 sol 2", "les 12 lois", "à 2 o'clock", "de i2 logements", "1 Ils", "5 so", "1 oo"):
+        for phrase in ("page 1 sol 2", "les 12 lois", "à 2 o'clock", "de i2 logements", "1 Ils", "5 so", "1 oo",
+                       "Classe I1 et I2 du plan.", "Salle O12, bâtiment B.", "Modèle i10 de 2021.", "Salle O12 B"):
             self.assertEqual(ocr_core.repair_numbers(phrase), (phrase, []), phrase)
 
 

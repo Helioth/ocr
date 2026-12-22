@@ -10,8 +10,10 @@ in 1.1.0 (it lost the reading order of skewed or two-column pages).
 """
 
 import difflib
+import itertools
 import json
 import re
+import unicodedata
 from pathlib import Path
 
 import ocr_layout
@@ -60,11 +62,25 @@ _SPACE_RUNS = re.compile(r"(?<=\S) {2,}(?=\S)")
 
 # Specks of a very damaged page read as full stops between two words
 # (« qui.suit », « pour.la », « saison. d'estivage », « pour . la »).  A full
-# stop is followed by a capital in French, unless it ends an abbreviation;
-# glued between two words, it belongs to an address or a file name.
-_ABBREVIATIONS = frozenset("""
-    etc env cf resp ex vol chap fig réf ref tél tel art al min max ca no nos nr st ste mme mmes mlle
-    mlles mm dr prof ibid op cit sqq suiv ch av rte bd pl imp sq ann fasc éd ed coll dir trad vs
+# stop is followed by a capital in French, unless it ends an abbreviation
+# (« etc. et », « le 12 sept. prochain », « Montant max. autorisé »); glued
+# between two words, it belongs to an address, a file name or a name
+# (« budget.final », « beta.test »), unless one of the two words is a
+# function word, which never joins a name (« qui.suit », « l'état.des »).
+_DOT_ABBREVIATIONS = frozenset("""
+    etc env cf resp ex vol chap fig réf ref tél tel art al let min max moy tot ca approx no nos nr st
+    ste mme mmes mlle mlles mm dr prof pr ing dipl lic iur méd med phil adj suppl ibid op cit loc id sqq
+    suiv ch av rte bd pl imp sq ann fasc éd ed coll dir trad vs hab gr fin cons dép dep dpt mio mia mrd
+    janv jan févr fév fevr fev avr juil sept oct nov déc dec lu ma me je ve sa di cant féd fed mun adm
+    admin dépt sect cat cap part pce pces exs pp ss vols
+    """.split())
+# Function words: a dot glued between two words is a speck only next to one of them.
+_GLUE_WORDS = frozenset("""
+    le la les l un une des du de d au aux à ce cet cette ces chaque son sa ses leur leurs mon ma mes ton ta tes
+    notre nos votre vos qui que qu quoi dont où et ou mais ni car donc si en dans par pour sur sous avec sans
+    selon dès vers chez entre contre depuis pendant avant après lors il ils elle elles on nous vous je tu me te
+    se lui y ne pas plus est sont a ont être avoir était étaient sera seront soit fait peut peuvent doit
+    doivent tout tous toute toutes
     """.split())
 _ADDRESS_ENDINGS = frozenset("""
     ch com org net fr de it eu info io be li at uk us gov edu int swiss admin pdf doc docx odt xls xlsx
@@ -74,6 +90,7 @@ _ADDRESS_ENDINGS = frozenset("""
 _GLUED_DOT = re.compile(r"(?<![\w.@/:-])([^\W\d_]{2,})\.([^\W\d_]{2,})(?![\w@/-]|\.\w)")
 _SPACED_DOT = re.compile(r"(?<![\w.@/:-])([^\W\d_]{2,})\. (?=((?:[^\W\d_]{1,2}['’])?[^\W\d_]{2,})(?![\w@/-]|\.\w))")
 _LONE_DOTS = re.compile(r"(?<=[^\W\d_]) \.(?: \.)* (?=[^\W\d_])")
+_WORD_BEFORE = re.compile(r"(?<![\w'’-])([^\W\d_]+)(?:\s+|['’])$")
 
 
 # Letters read for digits in a number, typically with old-style figures
@@ -84,23 +101,36 @@ _NUMBER_PARTS = re.compile(r"([.,'’/:])")
 # whose zeros may be read as o: « 212 ooo », « 75o ooo », « 2 6oo ».
 _SPACED_NUMBER = re.compile(r"(?<![\w'’.,/:-])[0-9oO]{1,3}(?: [0-9oO]{3})+(?![\w'’/-]|[.,:][\w])")
 _PERCENT_AFTER = re.compile(r" ?[%‰]")
+# A group of a number written with spaces: digits before (« 384 I20 ») or a
+# group of three digits after (« I01 210 »).
+_GROUP_BEFORE = re.compile(r"(?<![\w'’.,/:-])\d{1,3} $")
+_GROUP_AFTER = re.compile(r" \d{3}(?![\w'’/-]|[.,:]\w)")
+# A letter first is a digit only in a number of this many characters at least
+# (« I402 » → « 1402 », a year or a count in thousands); shorter, it is a
+# code (« I1 », « O12 », « i10 »).
+NUMBER_WITH_LETTER_FIRST = 4
 
 
-def _repair_number_part(part, digits_in_chunk, numeric):
+def _repair_number_part(part, digits_in_chunk, numeric, first=True):
     """``part`` of a number with its letters read for digits replaced, or None.
 
-    ``numeric``: the context says it is a number (« … % »).
+    ``numeric``: the context says it is a number (« … % »); ``first``: the
+    part starts the token (not after « . », « / »… inside a number).
     """
     digits = sum(c.isdigit() for c in part)
     letters = len(part) - digits
-    zeros_only = len(part) >= 3 and all(c.isdigit() or c in "oO" for c in part)  # « 6oo »
+    zeros_only = len(part) >= 3 and all(c.isdigit() or c in "oO" for c in part) and (
+        part[0].isdigit() or all(c in "0oO" for c in part))  # « 6oo », « oo0 »; not « O12 »
     if not letters or not digits or (letters > digits and not zeros_only and not numeric):
         return None
+    head = len(part) - len(part.lstrip("oOIilsS"))  # letters before the first digit
+    if first and not numeric and not zeros_only and (head > 1 or (head == 1 and len(part) < NUMBER_WITH_LETTER_FIRST)):
+        return None  # a code: « ISO9001 », « I1 », « O12 », « i10 », « S10 »
     chars = list(part)
     changed = False
     sure = digits_in_chunk >= 2 or zeros_only or numeric
     for i, char in enumerate(chars):
-        if char == "I" or (char in "oOi" and sure):
+        if char in "oOIi" and sure:
             chars[i] = "0" if char in "oO" else "1"
             changed = True
     for i, char in enumerate(chars):  # inside the number only (« 12l » may be 12 litres)
@@ -120,15 +150,20 @@ def repair_numbers(text):
     """``(text, fixes)``: numbers whose digits were read as letters repaired.
 
     A number made of digits and of letters that look like them (o, O → 0;
-    I → 1; l, s, S → 1, 5 inside the number), with no more letters than
+    I, i → 1; l, s, S → 1, 5 inside the number), with no more letters than
     digits: « 2o25 » → « 2025 », « 53o » → « 530 », « I402 » → « 1402 »,
-    « 384l2 » → « 38412 ».  « O » and « i » need two digits in the number
-    (« O2 » and « i7 » stay), or a number made of digits and o only
-    (« 6oo » → « 600 »), or a percentage (« 1i % » → « 11 % »).  The
-    groups of three digits of a number written with spaces may be all o
-    (« 212 ooo » → « 212 000 »).  A word with any other letter is not a
-    number and stays (« 1er », « 10h30 », « A4 », « CO2 », « MP3 », « 2CV »),
-    and so does a part left with a letter (« 12l », « 1990s »).
+    « 384l2 » → « 38412 ».  « o », « O », « I » and « i » need two digits
+    in the number (« O2 », « 1I » and « i7 » stay), or a number made of
+    digits and o only (« 6oo » → « 600 »), or a percentage (« 1i % » →
+    « 11 % »).  A letter before the first digit makes a code (« I1 »,
+    « O12 », « i10 », « ISO9001 »), unless the number has
+    NUMBER_WITH_LETTER_FIRST characters or more (« I402 ») and a single
+    such letter, is a percentage, or is a group of three of a number
+    written with spaces (« 384 I20 », « I01 210 »).  The groups of three digits of a
+    number written with spaces may be all o (« 212 ooo » → « 212 000 »).
+    A word with any other letter is not a number and stays (« 1er »,
+    « 10h30 », « A4 », « CO2 », « MP3 », « 2CV »), and so does a part left
+    with a letter (« 12l », « 1990s »).
     """
     fixes = []
 
@@ -137,6 +172,8 @@ def repair_numbers(text):
         groups = chunk.split(" ")
         if not any(c.isdigit() for c in groups[0]) or chunk.replace(" ", "").isdigit():
             return chunk
+        if any(not g.isdigit() and not g[0].isdigit() and g.strip("oO0") for g in groups):
+            return chunk  # « 12O O12 »: a group that starts with a letter is all zeros (« 212 ooo »)
         new = " ".join(g.replace("o", "0").replace("O", "0") for g in groups)
         fixes.append((chunk, new))
         return new
@@ -147,13 +184,15 @@ def repair_numbers(text):
         digits_in_chunk = sum(c.isdigit() for c in chunk)
         if not digits_in_chunk or not any(c.isalpha() for c in chunk):
             return chunk
-        numeric = _PERCENT_AFTER.match(match.string, match.end()) is not None
+        numeric = _PERCENT_AFTER.match(match.string, match.end()) is not None or (
+            len(parts) == 1 and len(chunk) <= 3 and (_GROUP_AFTER.match(match.string, match.end()) is not None or (
+                len(chunk) == 3 and _GROUP_BEFORE.search(match.string, 0, match.start()) is not None)))
         out = []
         for k, part in enumerate(parts):
             if k % 2 or part.isdigit():
                 out.append(part)
                 continue
-            repaired = _repair_number_part(part, digits_in_chunk, numeric)
+            repaired = _repair_number_part(part, digits_in_chunk, numeric, first=k == 0)
             if repaired is None:
                 return chunk
             out.append(repaired)
@@ -170,24 +209,37 @@ def _elided(word):
     return re.sub(r"^[^\W\d_]{1,2}['’]", "", word)
 
 
+def _in_a_sentence(text, glued):
+    """A word glued to the next by a dot (``glued``, _GLUED_DOT) is in a
+    sentence: one of the two words, or the word before them, is a function
+    word (« qui.suit », « la terrasse.couverte »), not a name or a file name
+    after a noun (« le fichier budget.final », « le site ville.sion »)."""
+    before = _WORD_BEFORE.search(text, 0, glued.start())
+    words = [glued.group(1), glued.group(2)] + ([before.group(1)] if before else [])
+    return any(_elided(word).casefold() in _GLUE_WORDS for word in words)
+
+
 def drop_speck_dots(text, known_words):
     """``(text, count)``: full stops read on specks between two words removed.
 
-    A dot glued between two words known to the dictionaries (« qui.suit »)
-    or followed by a space and a word that starts in lower case (« saison.
-    d'estivage »), or standing alone between two words (« pour . la »), is a
-    speck: not after an abbreviation (« etc. », « env. », « p. ex. »: a
-    single letter), nor in an address or a file name (« vs.ch »,
-    « rapport.pdf », a mail, « www… »), nor between numbers.  Needs the
+    A dot glued between two words known to the dictionaries, in a sentence:
+    one of them, or the word before them, is a function word (« qui.suit »,
+    « l'état.des », « sur la terrasse.couverte »), or followed by a space and
+    a word that starts in lower case (« saison. d'estivage »), or standing
+    alone between two words (« pour . la »), is a speck: not after an
+    abbreviation (_DOT_ABBREVIATIONS: « etc. », « sept. », « max. »; « p.
+    ex. »: a single letter), nor in an address, a file name or a name
+    (« vs.ch », « rapport.pdf », « budget.final », a mail, « www… »), nor
+    between numbers.  Needs the
     dictionaries (``known_words``); without them the text is unchanged.
     """
     if known_words is None:
         return text, 0
     glued = [m for m in _GLUED_DOT.finditer(text)
              if m.group(2)[0].islower() and m.group(2).casefold() not in _ADDRESS_ENDINGS
-             and m.group(1).casefold() not in _ABBREVIATIONS]
+             and m.group(1).casefold() not in _DOT_ABBREVIATIONS and _in_a_sentence(text, m)]
     spaced = [m for m in _SPACED_DOT.finditer(text)
-              if m.group(2)[0].islower() and m.group(1).casefold() not in _ABBREVIATIONS]
+              if m.group(2)[0].islower() and m.group(1).casefold() not in _DOT_ABBREVIATIONS]
     asked = {w for m in glued for w in (m.group(1), m.group(2))}
     asked |= {w for m in spaced for w in (m.group(1), _elided(m.group(2)))}
     known = (known_words(sorted(asked)) or set()) if asked else set()
@@ -200,15 +252,87 @@ def drop_speck_dots(text, known_words):
     text, lone = _LONE_DOTS.subn(" ", text)
     return text, count + lone
 
-# Accents misread on a degraded scan (« survéillance », « lièu », « Auçune »,
-# « dóssiers »): each letter may be replaced by another accent of the same
-# letter; accents that French never uses stand for their letter.
+# Accents misread on a degraded scan (« survéillance », « lièu », « Auçune »):
+# each letter may be replaced by another accent of the same letter.
 _ACCENT_GROUPS = ("aàâä", "eéèêë", "iîï", "oôö", "uùûü", "cç", "yÿ")
-_FOREIGN_ACCENTS = {"á": "a", "ã": "a", "å": "a", "í": "i", "ì": "i", "ó": "o", "ò": "o", "õ": "o",
-                    "ú": "u", "ý": "y"}
 _ACCENT_SWAPS = {letter: group.replace(letter, "") for group in _ACCENT_GROUPS for letter in group}
-_ACCENT_SWAPS.update({letter: next(g for g in _ACCENT_GROUPS if base in g)
-                      for letter, base in _FOREIGN_ACCENTS.items()})
+_FRENCH_LETTERS = set("abcdefghijklmnopqrstuvwxyzàâäéèêëîïôöùûüÿçœæ")
+# A word of at most this many letters with signs foreign to French is
+# repaired only to its base form or a French accent (« nę » → « ne »);
+# longer words may also have a letter next to the sign spoilt by the same
+# stain (« ębviron » → « environ »).
+FOREIGN_STAIN_MIN_LETTERS = 5
+_STAIN_LETTERS = "abcdefghijklmnopqrstuvwxyzàâéèêëîïôùûç"
+# Canonical combining classes (Unicode) of the signs set above a letter.
+_ABOVE_CLASSES = {214, 216, 228, 230, 232, 234}
+
+
+def foreign_base(letter):
+    """Base letter of a Latin letter whose sign French never uses (« ș »,
+    « ř », « ę », « ó », « ļ »: the stain of a scan read as a sign), or None
+    (a French letter, or a letter without a base: « ł », « đ »)."""
+    lower = letter.lower()
+    if lower in _FRENCH_LETTERS:
+        return None
+    base = unicodedata.normalize("NFD", lower)[:1]
+    if base == lower or not "a" <= base <= "z":
+        return None
+    return base.upper() if letter.isupper() else base
+
+
+def _sign_above(letter):
+    """The foreign sign of ``letter`` is above it (« ú », « ó », « ř »), not
+    below (« ę », « ș », « ļ »)."""
+    return any(unicodedata.combining(mark) in _ABOVE_CLASSES for mark in unicodedata.normalize("NFD", letter)[1:])
+
+
+def has_foreign_sign(word):
+    """``word`` has a letter whose sign French never uses (foreign_base)."""
+    return any(foreign_base(letter) for letter in word)
+
+
+def foreign_variants(word):
+    """``(base, forms, accented)`` for a word with letters whose sign French
+    never uses, or ``(None, set(), set())``:
+
+    - ``base``: each such letter replaced by its base letter (« prófęssionnel »
+      → « professionnel »);
+    - ``forms``: each such letter replaced by its base or, when its sign is
+      above it, by a French accent of it (« clótures » → « clôtures »); a
+      sign below a letter is a stain under it (« votrę » → « votre »).  In
+      words of FOREIGN_STAIN_MIN_LETTERS letters or more, a lower-case
+      letter next to the sign may also be another one (« ębviron » →
+      « environ »);
+    - ``accented``: the forms where every letter with a sign above it that
+      French can accent has a French accent (« oú » → « où »): an accent
+      read in the wrong direction is the usual misreading."""
+    spots = [i for i, letter in enumerate(word) if foreign_base(letter)]
+    if not spots:
+        return None, set(), set()
+    choices, accentable = [], []
+    for i, letter in enumerate(word):
+        base = foreign_base(letter)
+        if base is None:
+            choices.append((letter,))
+            continue
+        group = next((g for g in _ACCENT_GROUPS if base.lower() in g), base.lower())
+        if not _sign_above(letter):
+            group = group[0]
+        elif len(group) > 1:
+            accentable.append(i)
+        choices.append(tuple(c.upper() if letter.isupper() else c for c in group))
+    forms = {"".join(combo) for combo in itertools.product(*choices)}
+    base_form = "".join(choice[0] for choice in choices)
+    accented = {form for form in forms if accentable and all(form[i] != base_form[i] for i in accentable)}
+    if sum(c.isalpha() for c in word) >= FOREIGN_STAIN_MIN_LETTERS:
+        near = {j for i in spots for j in (i - 1, i + 1) if 0 <= j < len(word) and word[j].islower()
+                and not foreign_base(word[j])}
+        forms |= {base_form[:j] + other + base_form[j + 1:] for j in near for other in _STAIN_LETTERS
+                  if other != base_form[j]}
+    forms.discard(word)
+    return base_form, forms, accented
+
+
 # Letters the OCR takes for one another on a photocopy (« informatlon »,
 # « accuell », « rendez-yous », « elassé », « suppiéante », « concermées »).
 _CONFUSIONS = (("l", "i"), ("i", "l"), ("I", "l"), ("l", "I"), ("rn", "m"), ("m", "rn"), ("cl", "d"),
@@ -271,10 +395,28 @@ def _may_be_changed(word, text):
     « de Sâles » and « Zürich » stay."""
     if not word[:1].isupper():
         return True
-    if any(char in _FOREIGN_ACCENTS for char in word.lower()):
+    if has_foreign_sign(word):
         return True
     starts = [m.start() for m in _whole_word(word).finditer(text)]
     return bool(starts) and all(_starts_sentence(text[:start]) for start in starts)
+
+
+def _foreign_fix(base, accented, hits, known_words):
+    """The known form of a word with signs foreign to French
+    (foreign_variants), among the ``hits`` known to the French dictionary
+    (to any dictionary when none is): the only one with French accents in
+    place of the signs above its letters (« oú » → « où », not « ou »;
+    « clótures » → « clôtures »), else the base form (« prófęssionnel » →
+    « professionnel »), else the only one (« ębviron » → « environ »),
+    else None (two accents possible)."""
+    french = ocr_layout._known_in_french(known_words, hits) if hits else set()
+    pool = [h for h in hits if h in french] if french else hits
+    with_accents = [h for h in pool if h in accented]
+    if with_accents:
+        return with_accents[0] if len(with_accents) == 1 else None
+    if base in pool:
+        return base
+    return pool[0] if len(pool) == 1 else None
 
 
 def repair_words(texts, known_words, sure_words=()):
@@ -288,7 +430,10 @@ def repair_words(texts, known_words, sure_words=()):
     → « n'a », « Auçune » → « Aucune ») or one usual OCR confusion undone
     (« informatlon » → « information », « rendez-yous » → « rendez-vous »,
     « elassé » → « classé », « c0mpte » → « compte »).  Nothing is done when
-    two forms are possible (« dü »: « du » or « dû »).  A capitalised word
+    two forms are possible (« dü »: « du » or « dû »).  A word with letters
+    whose sign French never uses (« penșion », « přivé », « clótures »)
+    takes the known form with these letters plain or with a French accent
+    (foreign_variants, _foreign_fix).  A capitalised word
     is a name and stays (« Le Châble », « Sâles », « Zürich », « Nadla »)
     unless it starts a sentence at each of its occurrences or carries an
     accent foreign to French; it then only becomes an ordinary word (known
@@ -306,8 +451,11 @@ def repair_words(texts, known_words, sure_words=()):
     candidates = [w for w in suspicious_words(whole, words - set(known)) if _may_be_changed(w, whole)]
     candidates += sorted(w for w in (compounds - set(known)) | _with_digit(whole)
                          if _may_be_changed(w, whole) and not _is_protected(w))
-    variants = {word: accent_variants(word) | (confusion_variants(word) if _letters(word) >= CONFUSION_MIN_LETTERS
-                                               else set())
+    foreign = {word: foreign_variants(word) for word in candidates if word not in sure_words}
+    foreign = {word: pair for word, pair in foreign.items() if pair[0]}
+    variants = {word: foreign[word][1] if word in foreign
+                else accent_variants(word) | (confusion_variants(word) if _letters(word) >= CONFUSION_MIN_LETTERS
+                                              else set())
                 for word in candidates if word not in sure_words}
     asked = set().union(*variants.values()) if variants else set()
     asked |= {form.lower() for form in asked if form[:1].isupper()}
@@ -315,7 +463,11 @@ def repair_words(texts, known_words, sure_words=()):
     fixes = {}
     for word, forms in variants.items():
         hits = [f for f in forms if f in found and (not f[:1].isupper() or f.lower() in found)]
-        if len(hits) == 1:
+        if word in foreign:
+            fix = _foreign_fix(foreign[word][0], foreign[word][2], hits, known_words)
+            if fix:
+                fixes[word] = fix
+        elif len(hits) == 1:
             fixes[word] = hits[0]
     if not fixes:
         return texts, {}
@@ -588,8 +740,8 @@ _HYPHENS = {"-", "‐", "\u00ad"}
 _APOSTROPHES = "'’"
 _SENTENCE_END = ".!?…"
 # Abbreviations after which a capital does not start a sentence (« M. Piguet »).
-_ABBREVIATIONS = {"mm", "mme", "mmes", "mlle", "mlles", "me", "dr", "pr", "prof", "st", "ste", "cf", "art",
-                  "al", "ch", "ex", "no", "env", "réf", "ref", "vol", "chap", "resp", "dir", "mgr"}
+_TITLE_ABBREVIATIONS = {"mm", "mme", "mmes", "mlle", "mlles", "me", "dr", "pr", "prof", "st", "ste", "cf", "art",
+                        "al", "ch", "ex", "no", "env", "réf", "ref", "vol", "chap", "resp", "dir", "mgr"}
 # After these, a capital starts a sentence or an item (« Domaine : Compliance »,
 # « • Chaque », « « Les »).
 _ITEM_START = set(":•·▪◦*«“\"–—")
@@ -650,7 +802,7 @@ def _starts_sentence(before):
     if last not in _SENTENCE_END:
         return False
     previous = re.search(r"([^\W\d_]+)$", stripped[:-1])
-    return not (previous and (len(previous.group(1)) == 1 or previous.group(1).casefold() in _ABBREVIATIONS))
+    return not (previous and (len(previous.group(1)) == 1 or previous.group(1).casefold() in _TITLE_ABBREVIATIONS))
 
 
 def _is_protected(word):

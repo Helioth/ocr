@@ -211,6 +211,11 @@ class PipelineTest(unittest.TestCase):
                       "vérifier ce passage.", warnings)
         self.assertIn("seconde lecture des numéros impossible", err)
         self.assertEqual(self.workdirs(), [])
+        # The count of page numbers removed stays a number (up to 1.1.2 it
+        # took the text of this warning, and the interface failed on it).
+        done = events[-1]
+        self.assertEqual(done["type"], "done")
+        self.assertEqual(done["page_numbers"], 0)
 
     def test_without_dictionaries(self):
         # Without dictionaries the suspicious words cannot be found: the LLM

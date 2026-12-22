@@ -11,9 +11,11 @@ Le corpus est **entièrement synthétique** : des documents administratifs fran�
 | `corpus_content.py` | Texte et structure des neuf documents |
 | `make_corpus.py` | Rendu à 300 DPI (césure automatique par les motifs de Liang de `hyph_fr_CH` pour N), dégradations, PDF image seule (img2pdf), vérité terrain |
 | `metrics.py` | Métriques (CER, WER, ordre de lecture, sauts de ligne, pieds de page restants, traits d'union en trop) |
-| `run_tool.py` | Lance le vrai outil sur les PDF du corpus comme l'interface : un seul processus `ocr_pipeline.py --serve` pour la série, PaddleOCR chargé une fois |
+| `run_tool.py` | Lance le vrai outil comme l'interface : un seul processus `ocr_pipeline.py --serve` pour la série, PaddleOCR chargé une fois ; jeu rapide de cinq pages par défaut, corpus entier avec `--all` ; cache des résultats de PaddleOCR par défaut, `--no-cache` pour tout relire |
+| `quick_set.py` | Jeu rapide : cinq pages du corpus qui en réunissent les difficultés, chacune en PDF d'une page avec sa vérité terrain |
 | `score.py` | Note les textes livrés (`--delivered`) ou rejoue la mise en page sur les résultats bruts de PaddleOCR (`--raw`) |
-| `collect_raw.py` | Résultats bruts de PaddleOCR sans passer par l'outil, avec les réglages de la 1.1.1 et sa vérification de l'orientation (`v111`, par défaut), de la 1.1.0 (`final`), de la 1.0.6 sans OCRmyPDF (`v106`), en pleine résolution avec orientation (`fullres_orient`), ou des essais de la 1.1.1 (`lim2240`, `lim2560`, `lowthr`) ; `--median auto` (par défaut) applique le filtre médian là où l'outil l'applique, `--median always` / `never` sur toutes les pages ou aucune |
+| `collect_raw.py` | Résultats bruts de PaddleOCR sans passer par l'outil (jeu rapide par défaut, `--all` pour le corpus entier, cache comme `run_tool.py`), avec les réglages de la 1.1.1 et sa vérification de l'orientation (`v111`, par défaut), de la 1.1.0 (`final`), de la 1.0.6 sans OCRmyPDF (`v106`), en pleine résolution avec orientation (`fullres_orient`), ou des essais de la 1.1.1 (`lim2240`, `lim2560`, `lowthr`) ; `--median auto` (par défaut) applique le filtre médian là où l'outil l'applique, `--median always` / `never` sur toutes les pages ou aucune |
+| `add_ink.py` | Ajoute la mesure de l'encre de la 1.1.3 aux résultats bruts collectés avant elle, sans PaddleOCR (page rendue comme par l'outil ; une page que PaddleOCR a tournée n'en reçoit pas) |
 | `run_llm.py` | Mesure de l'étape de correction LLM facultative |
 | `freeze_quality_data.py` | Gèle quelques pages pour le test de qualité (`tests/test_quality.py`) |
 
@@ -64,8 +66,13 @@ cd ~/Applications/OCR
 # 1. Corpus (40 PDF, 80 pages ; trois minutes environ)
 ~/paddleocr/.venv/bin/python bench/make_corpus.py --out bench/corpus
 
-# 2. L'outil complet sur tout le corpus (environ 45 s par page, une heure en tout)
-nice -n 19 python3 bench/run_tool.py --out bench/results/tool --threads 4
+# 2. L'outil complet sur le jeu rapide (5 pages, 4 minutes environ ; quelques
+#    secondes quand PaddleOCR a déjà lu ces pages, voir « Cache » plus bas)
+nice -n 19 python3 bench/run_tool.py --out bench/results/rapide --threads 4
+python3 bench/score.py --delivered bench/results/rapide --corpus bench/results/rapide/corpus
+
+#    Sur tout le corpus (80 pages : une heure sans le cache), sur demande seulement
+nice -n 19 python3 bench/run_tool.py --out bench/results/tool --threads 4 --all
 python3 bench/score.py --delivered bench/results/tool
 
 # 3. Mesurer une modification de la mise en page en quelques secondes,
@@ -73,6 +80,8 @@ python3 bench/score.py --delivered bench/results/tool
 python3 bench/score.py --raw bench/results/tool/raw --per-page
 python3 bench/score.py --raw bench/results/tool/raw --markdown   # sortie Markdown
 python3 bench/score.py --raw bench/results/tool/raw --no-dict    # sans dictionnaires
+#    Résultats bruts collectés avant la 1.1.3 : leur ajouter d'abord la mesure de l'encre
+python3 bench/add_ink.py ancien/raw bench/corpus ancien/raw-encre
 
 # 4. Correction LLM (Ollama ; refuse de démarrer si un autre modèle est chargé)
 python3 bench/run_llm.py --raw bench/results/tool/raw --model gemma3:4b
@@ -80,6 +89,52 @@ python3 bench/run_llm.py --raw bench/results/tool/raw --model gemma3:4b --dry-ru
 ```
 
 `bench/corpus` et `bench/results` ne sont pas suivis par Git.
+
+### Jeu rapide
+
+PaddleOCR prend 40 à 50 s par page sur un processeur : le corpus entier demande une heure. Par défaut, `run_tool.py` et `collect_raw.py` ne lisent que cinq pages (`quick_set.py`), qui réunissent les difficultés du corpus :
+
+| Page | Difficultés |
+| --- | --- |
+| L_reglement_extreme p. 1 | scan à 150 DPI, taches, JPEG 30 (filtre médian) ; liste numérotée dont les petits numéros sont relus à pleine résolution |
+| A_directive_tourne p. 1 | page numérisée de côté (tournée de 270°) |
+| O_journal_moyen p. 1 | colonne latérale étroite, liste sans tirets |
+| M_rapport_transparence p. 3 | verso vu par transparence, tableau de chiffres, page que le classificateur proposait à tort de tourner (relue droite) |
+| N_rapport_fort p. 2 | tableau des comptes en chiffres anciens (Garamond), césure, filtre médian |
+
+Chaque page devient un PDF d'une page (`pdfseparate`, mêmes pixels que la page du document entier), avec sa vérité terrain, dans `<sortie>/corpus` ; `score.py --corpus <sortie>/corpus` la note. Seule, une page perd ce qui dépend des autres pages (un pied de page répété reste) : on compare deux versions sur le même jeu. `--set "<pdf>:<page>,…"` choisit d'autres pages, une par document. `--all` lit le corpus entier (`--docs`, `--levels`).
+
+Pour une règle de mise en page ou de texte, inutile de relire quoi que ce soit : `score.py --raw` rejoue la mise en page sur des résultats bruts déjà collectés, les 80 pages en quelques secondes.
+
+### Cache des résultats de PaddleOCR
+
+Un outil de mesure, pas une fonction de l'outil : il est éteint tant que la variable d'environnement `OCR_PADDLE_CACHE` ne nomme pas un dossier. `run_tool.py` et `collect_raw.py` l'allument par défaut (`--cache DIR`, par défaut `OCR_PADDLE_CACHE` ou `~/.cache/ocr-bench/paddle`) ; `--no-cache` relit tout.
+
+- **Ce qui est gardé** : pour chaque appel à PaddleOCR (`Engine.predict` : la page, sa relecture droite quand le classificateur la tourne, les marges relues pour un numéro de liste perdu), ce que l'outil lit du résultat — textes, scores, boîtes, polygones, angle et image tournée — avec leurs valeurs et types exacts. L'image tournée est gardée comme le quart de tour de l'image d'entrée qui la donne, vérifié à l'écriture, sinon entière. Un résultat qui ne reviendrait pas identique (vérifié à l'écriture) n'est pas gardé.
+- **La clé** couvre tout ce qui change la lecture : l'empreinte SHA-256 des octets de l'image passée à PaddleOCR (après le rendu, le filtre médian, le recadrage et l'agrandissement d'une marge), les options de l'appel, les réglages de PaddleOCR (modèles, seuils, taille de détection, orientation, nombre de fils) et les versions de paddleocr, paddlex, paddlepaddle, OpenCV, numpy et Pillow.
+- **Quand une lecture complète est nécessaire** : après un changement du rendu (pdftoppm, résolution), du prétraitement (filtre médian, seuils de bruit, recadrage des marges), des réglages ou de la version de PaddleOCR. Les images ou la clé changent alors, et les pages concernées sont relues d'elles-mêmes ; `--no-cache` force la relecture de tout (vérifier le cache lui-même, fichiers des modèles remplacés sans changement de version). Rien n'est à relire après un changement de mise en page, de règles de texte, de dictionnaires, de journal, ni de la façon dont l'outil interprète un résultat (`raw_result`, `read_page`, mesure de l'encre) : le cache garde la sortie de PaddleOCR, pas son interprétation.
+- **Ce qui ne change pas** : le texte livré, le journal et le résultat JSON sont les mêmes qu'avec une lecture par PaddleOCR, durées mesurées mises à part (vérifié sur le jeu rapide, voir les résultats de la 1.1.3). Le message « Initialisation de PaddleOCR… » reste ; le moteur n'est chargé que pour une image absente du cache.
+
+## Résultats de la version 1.1.3
+
+Corpus entier (40 PDF, 80 pages). La 1.1.3 ne change ni le rendu, ni le prétraitement, ni les réglages de PaddleOCR : sa mise en page est rejouée (`score.py --raw`) sur les résultats bruts de la 1.1.2, auxquels `add_ink.py` a ajouté la mesure de l'encre ; aucune page n'a été relue. CER et WER en %.
+
+| niveau | pages | CER 1.1.2 → 1.1.3 | WER 1.1.2 → 1.1.3 | sauts R / P 1.1.2 → 1.1.3 | pieds restants | traits d'union en trop |
+| --- | --- | --- | --- | --- | --- | --- |
+| propre | 18 | 0,04 → 0,04 | 0,26 → 0,26 | 100 / 100 → 100 / 100 | 0 → 0 | 0 → 0 |
+| léger | 8 | 0,01 → 0,01 | 0,11 → 0,11 | 100 / 100 → 100 / 100 | 0 → 0 | 0 → 0 |
+| moyen | 18 | 0,28 → 0,28 | 1,27 → 1,27 | 100 / 100 → 100 / 100 | 1 → 1 | 0 → 0 |
+| fort | 18 | 0,77 → 0,76 | 4,57 → 4,54 | 100 / 100 → 100 / 100 | 1 → 1 | 0 → 0 |
+| tourne | 2 | 0,06 → 0,06 | 0,53 → 0,53 | 100 / 100 → 100 / 100 | 0 → 0 | 0 → 0 |
+| extrême | 9 | 4,88 → 4,83 | 16,96 → 16,74 | 100 / 98 → 100 / 98 | 0 → 0 | 0 → 0 |
+| transparence | 7 | 1,87 → 1,03 | 2,24 → 1,59 | 96 / 100 → 98 / 100 | 0 → 0 | 0 → 0 |
+| **total** | 80 | **0,93 → 0,87** | 3,52 → 3,44 | 100 / 100 → 100 / 100 | 2 → 2 | 0 → 0 |
+
+- Huit pages gagnent, aucune n'a plus de caractères faux : C transparence p. 2 2,04 → 0,00, M transparence p. 2 5,54 → 0,00, M transparence p. 3 25,1 → 22,4 (rappel des sauts 75 → 100), les cinq autres de quelques caractères : « dočuments » → « documents » (A extrême), « facturęs » → « factures » (D extrême), « oú » → « où » (M fort), « 96 4so » → « 96 450 » (N extrême), « șur » → « sur » et « prodlíts » → « produits » (O extrême). L'ordre de lecture de O extrême passe de 93,6 à 93,3 % : « sur », désormais juste, compte parmi les mots reconnus, mais il est sur une ligne où PaddleOCR mêle les deux colonnes.
+- **Encre des lignes.** Le texte du verso vu par transparence a 0,15 à 0,37 de l'encre des lignes bien lues de sa page (C, M et N transparence). Les lignes du recto lues avec moins de 0,80 d'assurance, les seules qui peuvent être écartées, en ont au moins 0,92, pâlies ou non (pages extrêmes comprises), sauf un « 7 » isolé (0,61) ; les lignes bien lues au moins 0,79 (en-têtes d'un gris plus clair). Le seuil est à la moitié. Avec la mesure de l'encre, 23 lignes sont écartées sur les 80 pages, toutes du verso : aucune n'a un mot en commun avec le texte vrai.
+- **Sans mesure d'encre** (résultats bruts d'avant la 1.1.3 rejoués tels quels), seule la règle stricte s'applique (deux mots au moins, dont la moitié mêlent lettres et chiffres, aucun nombre plausible) : 7 lignes écartées, et la transparence remonte à 6,09 %. Pour comparer une version à la 1.1.3 sur d'anciens résultats bruts, passer d'abord par `add_ink.py`.
+- **Jeu rapide, outil complet** (`run_tool.py`, 4 fils, `nice -n 19`) : 242 s sans le cache (A tourne 56 s, L extrême 44 s, M transparence 64 s, N fort 34 s, O moyen 43 s), 245 s pour la lecture qui remplit le cache, 8 s quand toutes les lectures sont dans le cache. CER du jeu : 3,34 % (M transparence p. 3 : 42 %, page presque vide dont le pied, seul, ne peut être reconnu comme répété, et une ligne du verso collée par PaddleOCR au bout d'une vraie ligne).
+- **Preuve du cache** sur le jeu rapide : sans cache, avec le cache qu'on remplit, puis avec le cache plein, les textes livrés, le journal et le résultat JSON (durées, dossiers de sortie et de travail mis à part) et les résultats bruts sont identiques, y compris la page tournée, les deux pages filtrées, la relecture des numéros « 4. » et « 7. » de L extrême et les 12 lignes du verso écartées de M transparence p. 3. Le cache pèse 12 Mo pour ces cinq pages (8 lectures) : 1 à 4 ko par lecture d'une image droite (page, relecture droite, marge relue pour un numéro de liste), mais 7,8 Mo pour la page tournée de 270° et 4,6 Mo pour la lecture de M transparence p. 3 que le classificateur tournait à tort de 180° : l'image tournée que rend PaddleOCR n'est pas un quart de tour exact de l'image d'entrée, elle est gardée entière.
 
 ## Résultats de la version 1.1.2
 

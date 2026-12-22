@@ -9,6 +9,8 @@ ocr_layout, whose quality is checked against the bench truth instead
 (tests/test_quality.py).
 """
 
+import contextlib
+import io
 import random
 import re
 import subprocess
@@ -16,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -48,9 +51,23 @@ def random_page(rng):
     return "\n".join(lines) + rng.choice(["", "\n", "\n\n"])
 
 
+def run_script(code, script, source, target, separate):
+    """Output of the V5 script run on ``source``: in its own process like V5
+    did (``separate``), or in this one (the same code, 50 times faster)."""
+    if separate:
+        return subprocess.run([sys.executable, str(script), str(source), str(target)],
+                              capture_output=True, text=True, check=True).stdout
+    output = io.StringIO()
+    with mock.patch.object(sys, "argv", [str(script), str(source), str(target)]), \
+            contextlib.redirect_stdout(output):
+        exec(code, {"__name__": "__main__"})  # noqa: S102 - the program of the reference script
+    return output.getvalue()
+
+
 class V5ParityTest(unittest.TestCase):
     def test_clean_page_matches_v5(self):
         code = heredoc_after('CLEAN_SCRIPT="$WORK/clean_page.py"')
+        compiled = compile(code, "clean_page.py", "exec")
         rng = random.Random(99)
         with tempfile.TemporaryDirectory() as folder:
             script = Path(folder) / "clean_page.py"
@@ -59,10 +76,9 @@ class V5ParityTest(unittest.TestCase):
                 page = random_page(rng)
                 source, target = Path(folder) / f"in{index}.txt", Path(folder) / f"out{index}.txt"
                 source.write_text(page, encoding="utf-8")
-                result = subprocess.run([sys.executable, str(script), str(source), str(target)],
-                                        capture_output=True, text=True, check=True)
-                footers = int(re.search(r"FOOTERS_SUPPRIMES=(\d+)", result.stdout).group(1))
-                numbers = int(re.search(r"NUMEROS_PAGE_SUPPRIMES=(\d+)", result.stdout).group(1))
+                stdout = run_script(compiled, script, source, target, separate=index < 3)
+                footers = int(re.search(r"FOOTERS_SUPPRIMES=(\d+)", stdout).group(1))
+                numbers = int(re.search(r"NUMEROS_PAGE_SUPPRIMES=(\d+)", stdout).group(1))
                 expected = target.read_text(encoding="utf-8")
                 clean, got_footers, got_numbers = ocr_core.clean_page(page)
                 # V5 always wrote a final newline, even for an empty page.

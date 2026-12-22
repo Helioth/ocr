@@ -197,6 +197,23 @@ class FurnitureTest(unittest.TestCase):
         page = raw_page(paragraph(300, 2900, LONG) + [(300, 3140, "Total des dossiers traités"), (2100, 3140, "1")])
         self.assertIn("Total des dossiers traités", text_of(page)[0])
 
+    def test_the_last_line_of_a_form_ending_with_1_stays(self):
+        # Apart at the bottom, ending with the number of the page, but no
+        # running title: no dash, no year, a « : » or a cell of figures.
+        for cells in ([(300, "Nombre d'exemplaires remis"), (2100, "1")], [(300, "Annexes"), (2100, "1")],
+                      [(300, "Total des dossiers traités"), (2100, "1")],
+                      [(300, "Total"), (1200, "12"), (2100, "1")], [(300, "Signature :"), (2100, "1")]):
+            page = raw_page(self.BODY + [(x, 3380, text) for x, text in cells])
+            analysed, texts = ocr_core.build_pages([page])
+            self.assertEqual(analysed[0].furniture_lines, [], cells)
+            self.assertIn(cells[0][1], texts[0])
+        # Page 2 of a document whose first page has its running footer.
+        pages = [raw_page(self.BODY + [(300, 3380, "Fiduciaire Rhodania – rapport 2025"), (2100, 3380, "1")]),
+                 raw_page(self.BODY + [(300, 3380, "Nombre de pièces jointes"), (2100, 3380, "2")])]
+        analysed, texts = ocr_core.build_pages(pages)
+        self.assertEqual(analysed[0].furniture, ["Fiduciaire Rhodania – rapport 2025 1"])
+        self.assertIn("Nombre de pièces jointes 2", " ".join(texts[1].split()))
+
     def test_a_title_at_the_top_of_one_page_stays(self):
         first = raw_page([(300, 200, "Rapport annuel de la direction")] + self.BODY)
         second = raw_page(self.BODY)
@@ -263,32 +280,63 @@ class GarbledTest(unittest.TestCase):
     """Boxes that are not text: the back of the sheet seen through the paper, read in mirror."""
 
     FRENCH = {"le", "tableau", "ci-dessous", "compare", "nombre", "de", "dossiers", "ouverts", "et", "familles",
-              "aidées", "la", "variante", "a", "été", "retenue", "lors", "séance", "du", "décembre", "eel", "ova"}
+              "aidées", "la", "variante", "a", "été", "retenue", "lors", "séance", "du", "décembre", "eel", "ova",
+              "plan", "par"}
+
+    # Real lines read with difficulty: an address, German, Italian, names,
+    # references (none of them is known to FRENCH).
+    REAL = ["Bahnhofstrasse 12, 3920 Zermatt", "Gemeindeverwaltung Saas-Fee", "Via Cantonale 24, 6900 Lugano",
+            "Zermatten Aline, Luisier Kevin", "MWST-Nr. CHE-123.456.789", "IBAN CH56 0483 5012 3456 7800 9",
+            "Grundbuchamt Brig-Glis, Parzelle 1234", "Herrn Hans-Peter Schmid", "Sehr geehrte Damen und Herren",
+            "Raiffeisenbank Visp-Lalden", "Contrada di Sassello 3, Bellinzona", "Tschopp Wyssen Imboden Kalbermatten",
+            "Ref. VS-2026/0412-KB", "Dear Sir or Madam,",
+            # real text of the page badly read: a number of the page in it
+            "Kemke 6μ 56mm|m9 13 = 3960 51e1e",
+            "1 Plan dbacmar cummma| de 10be1g≈. a9v9mve par le çamea gemra| ke 14 mn 2023"]
 
     def known(self, words):
         return {w for w in words if w.casefold() in self.FRENCH}
 
-    def test_mirrored_lines_are_dropped(self):
-        page = raw_page([(300, 400, "Le tableau ci-dessous compare le nombre de dossiers ouverts", 0.99),
-                         (300, 500, "61 .25b06m3b 5b b1021 m2m001 m2 539mm 9092 58611", 0.60),
-                         (300, 600, "wbuo7 eukq aal 1m9tam eslude", 0.56),
-                         (300, 700, "auolllad eel ova noitszodallo)", 0.61),  # two words known by chance
-                         (1900, 800, "NONETNE", 0.76),  # a single word stays: it may be a name
-                         # badly read real text: words known, or a number, stay
-                         (300, 900, "La variante b) a retenue lorsde la séance du 2 décembre o2, pa vo", 0.62),
-                         (300, 1000, "2025 352 298", 0.55),
-                         (300, 1100, "Rochat", 0.70)])
+    def page_with_ink(self, lines):
+        """Raw page whose boxes carry an ink measure: [(y, text, score, ink)]."""
+        page = raw_page([(300, y, text, score) for y, text, score, _ in lines])
+        page["ink"] = [ink for _, _, _, ink in lines]
+        return page
+
+    def test_pale_lines_are_dropped_with_their_cause(self):
+        page = self.page_with_ink([
+            (400, "Le tableau ci-dessous compare le nombre de dossiers ouverts", 0.99, 0.80),
+            (500, "et le nombre de familles aidées", 0.97, 0.78),
+            (600, "29nnoz19q 29b 39vs", 0.60, 0.20),       # back of the sheet: pale
+            (700, "auolllad eel ova noitszodallo)", 0.61, 0.25),  # two words known by chance
+            (800, "NONETNE", 0.76, 0.22),                  # a single pale word goes too
+            (900, "Gemeindeverwaltung Saas-Fee", 0.62, 0.79),  # a real line in ordinary ink stays
+            (1000, "wbuo7 eukq aal", 0.70, 0.76),           # badly read, but in ordinary ink: stays
+            (1100, "la variante a été retenue", 0.65, 0.21),  # pale but known words: stays
+        ])
         analysed, texts = ocr_core.build_pages([page], self.known)
-        self.assertEqual(analysed[0].garbled, ["61 .25b06m3b 5b b1021 m2m001 m2 539mm 9092 58611",
-                                               "wbuo7 eukq aal 1m9tam eslude", "auolllad eel ova noitszodallo)"])
-        for kept in ("Le tableau ci-dessous", "La variante b) a retenue", "2025", "Rochat", "NONETNE"):
+        self.assertEqual(analysed[0].garbled, [("29nnoz19q 29b 39vs", "verso"), ("auolllad eel ova noitszodallo)", "verso"),
+                                               ("NONETNE", "verso")])
+        for kept in ("Le tableau", "Gemeindeverwaltung Saas-Fee", "wbuo7", "la variante a été retenue"):
             self.assertIn(kept, texts[0])
+        self.assertNotIn("NONETNE", texts[0])
+
+    def test_without_ink_only_lines_plainly_not_text_are_dropped(self):
+        lines = [(300, 400, "Le tableau ci-dessous compare le nombre de dossiers ouverts", 0.99),
+                 (300, 470, "a505 1uo9 e9tmo19.2", 0.60), (300, 540, "e1stanoo u6qionhq .S", 0.72)]
+        lines += [(300, 610 + 70 * k, text, score) for score in (0.79, 0.70) for k, text in enumerate(self.REAL)]
+        analysed, texts = ocr_core.build_pages([raw_page(lines)], self.known)
+        self.assertEqual(analysed[0].garbled, [("a505 1uo9 e9tmo19.2", "illisible"),
+                                               ("e1stanoo u6qionhq .S", "illisible")])
+        flat = " ".join(texts[0].split())
+        for real in self.REAL:
+            self.assertEqual(flat.count(real), 2, real)
 
     def test_well_read_or_without_dictionaries_nothing_is_dropped(self):
-        page = raw_page([(300, 400, "Le tableau compare les dossiers", 0.99), (300, 500, "wbuo7 eukq aal 1m9tam", 0.85)])
-        self.assertIn("wbuo7", text_of(page, known=self.known)[0])  # read with assurance: kept
-        page = raw_page([(300, 400, "Le tableau compare les dossiers", 0.99), (300, 500, "wbuo7 eukq aal 1m9tam", 0.56)])
-        self.assertIn("wbuo7", text_of(page)[0])
+        page = raw_page([(300, 400, "Le tableau compare les dossiers", 0.99), (300, 500, "a505 1uo9 e9tmo19.2", 0.85)])
+        self.assertIn("a505", text_of(page, known=self.known)[0])  # read with assurance: kept
+        page = raw_page([(300, 400, "Le tableau compare les dossiers", 0.99), (300, 500, "a505 1uo9 e9tmo19.2", 0.56)])
+        self.assertIn("a505", text_of(page)[0])
 
 
 RAGGED = [  # a paragraph aligned on the left only (« en drapeau »)
@@ -372,6 +420,47 @@ class StructureTest(unittest.TestCase):
                           "chaudière actuelle comme appoint de chauffage.",
                           "La variante a) présente le coût d'exploitation le plus bas sur vingt ans, mais elle "
                           "dépend du calendrier du réseau."])
+
+    def test_paragraph_after_a_one_line_item_of_a_hanging_list(self):
+        # a) and b) hang under their text; c) fills one line; the paragraph
+        # that follows is back at the margin of the markers: 4 blocks.
+        full = 1960
+        lines = [(196, 460, "a) une variante qui remplace la chaudière actuelle par une pompe à chaleur air-eau,",
+                  0.98, full),
+                 (256, 520, "avec un coût de 48 000 francs ;"),
+                 (196, 580, "b) une variante qui garde la chaudière et ajoute des panneaux solaires sur le toit,",
+                  0.98, full),
+                 (256, 640, "pour un coût de 31 000 francs ;"),
+                 (196, 700, "c) une solution mixte, qui combine les deux variantes pour la saison de chauffage.",
+                  0.98, full - 10),
+                 (196, 760, "La variante a) présente le coût le plus élevé mais les frais d'exploitation les plus",
+                  0.98, full),
+                 (196, 820, "bas, ce qui la rend intéressante à long terme.")]
+        analysed, _texts = ocr_core.build_pages([raw_page(lines)])
+        self.assertEqual([(b.kind, b.text[:12]) for b in analysed[0].blocks],
+                         [("item", "a) une varia"), ("item", "b) une varia"), ("item", "c) une solut"),
+                          ("para", "La variante ")])
+        # Without hanging lines above, a one-line item may go on at the margin.
+        lines = [(196, 460, "a) une variante qui remplace la chaudière actuelle par une pompe à chaleur", 0.98, full),
+                 (196, 520, "Atlantic, comme proposé par le bureau technique.")]
+        analysed, _texts = ocr_core.build_pages([raw_page(lines)])
+        self.assertEqual(len(analysed[0].blocks), 1)
+
+    def test_a_speck_read_as_a_bullet_does_not_cut_a_word(self):
+        # « instal- » / « • lations »: the bullet is a speck, in the box or alone.
+        full = 1960
+        for second in ([(300, 460, "• lations arrivent en fin de vie et doivent être remplacées.")],
+                       [(300, 460, "•", 0.60, 20), (330, 460, "lations arrivent en fin de vie et doivent être remplacées.")]):
+            lines = [(300, 400, "Le chauffage de la salle date de 1974. Plusieurs instal-", 0.98, full)] + second
+            analysed, texts = ocr_core.build_pages([raw_page(lines)])
+            self.assertEqual([b.kind for b in analysed[0].blocks], ["para"])
+            self.assertIn("Plusieurs installations arrivent", texts[0])
+        # Real bullets stay: after « : », or a list of several items.
+        lines = [(300, 400, "Il faut apporter :"), (300, 460, "• pommes"), (300, 520, "• poires")]
+        self.assertIn("• pommes\n• poires", text_of(raw_page(lines))[0])
+        lines = [(300, 400, "Les travaux prévus cette année concernent la toiture et les fenêtres du bâtiment",
+                  0.98, full), (300, 460, "• rénovation des sanitaires ;"), (300, 520, "• peinture des couloirs.")]
+        self.assertIn("• rénovation des sanitaires ;\n• peinture", text_of(raw_page(lines))[0])
 
     def test_paragraph_indented_on_its_first_line_stays_whole(self):
         # The first line ends with a sentence; the next one is back at the

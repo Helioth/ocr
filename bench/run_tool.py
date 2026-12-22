@@ -3,8 +3,12 @@
 one ``ocr_pipeline.py --serve`` process for the whole series, PaddleOCR
 loaded once (OCR 1.1.1; up to 1.1.0, one process per document).
 
-    python3 bench/run_tool.py --out RESULTS/tool [--levels moyen,fort] [--docs A,B]
-                              [--threads 4] [--model gemma3:4b]
+    python3 bench/run_tool.py --out RESULTS/tool [--all [--levels moyen,fort] [--docs A,B]]
+                              [--threads 4] [--model gemma3:4b] [--cache DIR | --no-cache]
+
+By default only the quick set of five pages is read (bench/quick_set.py),
+as one-page PDFs made in RESULTS/tool/corpus; ``--all`` reads the whole
+corpus (80 pages, about an hour without the cache).
 
 For each PDF: RESULTS/tool/<pdf name>/document.txt (the delivered text),
 events.jsonl (the progress events) and run.json (pages, seconds from the
@@ -14,9 +18,17 @@ PaddleOCR results go to RESULTS/tool/raw/<pdf name>/page-N.json, so that a
 layout change can be measured afterwards with ``score.py --raw`` without
 running PaddleOCR again.  Score the delivered texts with:
 
-    python3 bench/score.py --delivered RESULTS/tool
+    python3 bench/score.py --delivered RESULTS/tool --corpus RESULTS/tool/corpus   (quick set)
+    python3 bench/score.py --delivered RESULTS/tool                                (--all)
 
 Run it with ``nice -n 19`` on a machine that is used for something else.
+
+PaddleOCR's results are taken from the cache of the bench (--cache, by
+default OCR_PADDLE_CACHE or ~/.cache/ocr-bench/paddle) when the same image
+was already read with the same settings and versions: a change to the
+layout or to the text rules is measured in minutes.  --no-cache reads
+every page again (needed after a change to the rendering, the
+pre-processing, the PaddleOCR settings or versions: bench/README.md).
 """
 
 import argparse
@@ -29,6 +41,9 @@ from pathlib import Path
 
 BENCH = Path(__file__).resolve().parent
 ROOT = BENCH.parent
+sys.path.insert(0, str(BENCH))
+import quick_set  # noqa: E402
+from collect_raw import CACHE_VARIABLE, default_cache  # noqa: E402
 PADDLE_PYTHON = Path(os.environ.get("OCR_PADDLE_PYTHON") or Path.home() / "paddleocr" / ".venv" / "bin" / "python")
 LEVELS = ["propre", "leger", "moyen", "fort", "tourne", "extreme", "transparence"]
 
@@ -42,11 +57,17 @@ def main():
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--model", help="Ollama model for the correction step (default: none)")
     parser.add_argument("--skip-existing", action="store_true")
+    parser.add_argument("--cache", default=default_cache(), help="cache of PaddleOCR results (bench/README.md)")
+    parser.add_argument("--no-cache", action="store_true", help="read every page with PaddleOCR again")
+    quick_set.add_arguments(parser)
     args = parser.parse_args()
     out = Path(args.out)
-    levels, docs = args.levels.split(","), args.docs.split(",")
-    pdfs = sorted(p for p in (Path(args.corpus) / "pdf").glob("*.pdf")
-                  if p.stem.rsplit("_", 1)[1] in levels and p.stem.split("_")[0] in docs)
+    environment = dict(os.environ)
+    if args.no_cache:
+        environment.pop(CACHE_VARIABLE, None)
+    else:
+        environment[CACHE_VARIABLE] = args.cache
+    pdfs, corpus = quick_set.selected_pdfs(args, out)
     if not pdfs:
         sys.exit("No PDF selected (make the corpus first: bench/make_corpus.py).")
     command = [str(PADDLE_PYTHON), str(ROOT / "ocr_pipeline.py"), "--serve", "--json",
@@ -60,7 +81,7 @@ def main():
         target.mkdir(parents=True, exist_ok=True)
         if server is None:
             server = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                      stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+                                      stderr=subprocess.DEVNULL, text=True, encoding="utf-8", env=environment)
         started = time.monotonic()
         job = {"input": str(pdf), "output": str(target / "document.txt"), "overwrite": True}
         server.stdin.write(json.dumps(job) + "\n")
@@ -88,6 +109,7 @@ def main():
     if server is not None:
         server.stdin.close()
         server.wait()
+    print(f"score: python3 bench/score.py --delivered {out} --corpus {corpus}", flush=True)
 
 if __name__ == "__main__":
     main()

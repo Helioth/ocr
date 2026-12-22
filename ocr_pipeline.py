@@ -615,8 +615,9 @@ def image_pages(source, work, only=None):
 # ---------------------------------------------------------------------------
 
 
-def load_paddle(worker, threads=None):
-    """Import PaddleOCR (main thread) and load its models in ``worker``."""
+def load_paddle(worker, threads=None, settings=None):
+    """Import PaddleOCR (main thread) and load its models in ``worker``, with
+    ``settings`` (paddle_settings(threads) by default)."""
     os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
     try:
         from paddleocr import PaddleOCR
@@ -633,10 +634,213 @@ def load_paddle(worker, threads=None):
     except (ImportError, AttributeError):
         pass
     install_signal_handlers()
-    settings = dict(PADDLE_SETTINGS)
+    settings = paddle_settings(threads) if settings is None else settings
+    return worker.call(lambda: PaddleOCR(**settings))
+
+
+def paddle_settings(threads=None, settings=None):
+    """Settings given to PaddleOCR: ``settings`` (PADDLE_SETTINGS by
+    default), with the number of CPU threads."""
+    settings = dict(PADDLE_SETTINGS if settings is None else settings)
     if threads:
         settings["cpu_threads"] = int(threads)
-    return worker.call(lambda: PaddleOCR(**settings))
+    return settings
+
+
+# ---------------------------------------------------------------------------
+# Cache of PaddleOCR results: a measurement tool, off unless OCR_PADDLE_CACHE
+# names a folder (bench/README.md).  A bench run spends 45 s per page in
+# PaddleOCR; a change to the layout or to the text rules does not change
+# what PaddleOCR reads, so the same images are not read again.
+# ---------------------------------------------------------------------------
+
+PADDLE_CACHE_VARIABLE = "OCR_PADDLE_CACHE"
+PADDLE_CACHE_FORMAT = 1
+# Packages whose version may change what PaddleOCR reads (models, image
+# reading and resizing, numeric back-end).
+PADDLE_PACKAGES = ("paddleocr", "paddlex", "paddlepaddle", "opencv-contrib-python", "opencv-python",
+                   "opencv-python-headless", "numpy", "pillow")
+
+
+class _ImageShape:
+    """An image of which only the size was kept (an engine that gives no array)."""
+
+    def __init__(self, shape):
+        self.shape = tuple(shape)
+
+
+class PaddleCache:
+    """PaddleOCR results, by image: what ``predict`` returned for the exact
+    bytes of an image file, with the same options, the same PaddleOCR
+    settings and the same versions of the packages (PADDLE_PACKAGES).
+
+    Only the parts of a result that the tool reads are kept (texts, scores,
+    boxes, polygons, orientation and turned image, see raw_result and
+    box_inks), with their exact values and types.  The turned image is kept
+    as the turn of the input image that gives it, checked when it is stored,
+    or whole when no turn gives it.  A result that would not come back the
+    same (checked when it is stored) is not kept.
+    """
+
+    def __init__(self, folder, settings):
+        from importlib import metadata
+        versions = {}
+        for name in PADDLE_PACKAGES:
+            try:
+                versions[name] = metadata.version(name)
+            except metadata.PackageNotFoundError:
+                pass
+        self.folder = Path(folder).expanduser()
+        self.identity = json.dumps({"format": PADDLE_CACHE_FORMAT, "settings": settings, "versions": versions},
+                                   sort_keys=True, default=str)
+        self.hits = self.misses = 0
+
+    @classmethod
+    def from_environment(cls, settings):
+        """The cache named by OCR_PADDLE_CACHE, or None (the default)."""
+        folder = os.environ.get(PADDLE_CACHE_VARIABLE, "").strip()
+        if not folder:
+            return None
+        try:
+            import numpy  # noqa: F401
+        except ImportError:
+            print("Cache PaddleOCR ignoré : numpy manque.", file=sys.stderr)
+            return None
+        print(f"Cache PaddleOCR (outil de mesure) : {folder}", file=sys.stderr)
+        return cls(folder, settings)
+
+    def _file(self, path, options):
+        import hashlib
+        digest = hashlib.sha256()
+        digest.update(json.dumps({"engine": self.identity, "options": options}, sort_keys=True, default=str).encode())
+        digest.update(b"\0")
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+        key = digest.hexdigest()
+        return self.folder / key[:2] / f"{key}.npz"
+
+    def load(self, path, options):
+        """The stored result, or None."""
+        import numpy
+        file = self._file(path, options)
+        try:
+            with numpy.load(file, allow_pickle=False) as data:
+                meta = json.loads(str(data["meta"]))
+                result = [self._page(data, k, page, path) for k, page in enumerate(meta["pages"])]
+        except Exception:  # absent or unreadable: read the image again
+            self.misses += 1
+            return None
+        self.hits += 1
+        return result
+
+    def store(self, path, options, result):
+        """Keep ``result`` (what predict returned for ``path``)."""
+        import numpy
+        try:
+            arrays, pages = {}, []
+            for k, page in enumerate(result):
+                pages.append(self._parts(page, k, arrays, path))
+            arrays["meta"] = numpy.array(json.dumps({"pages": pages}, ensure_ascii=False))
+            stored = [self._page(arrays, k, page, path) for k, page in enumerate(pages)]
+            if not all(_same_reading(a, b, path) for a, b in zip(result, stored)):
+                print(f"Cache PaddleOCR : résultat non gardé, il ne reviendrait pas identique ({path}).",
+                      file=sys.stderr)
+                return
+            file = self._file(path, options)
+            file.parent.mkdir(parents=True, exist_ok=True)
+            temporary = file.with_name(f"{file.stem}.{os.getpid()}.tmp.npz")
+            numpy.savez_compressed(temporary, **arrays)
+            os.replace(temporary, file)
+        except Exception as exc:  # the cache is never a reason to lose a document
+            print(f"Cache PaddleOCR : résultat non gardé ({exc!r}).", file=sys.stderr)
+
+    @staticmethod
+    def _parts(page, k, arrays, path):
+        import numpy
+        polys = page.get("rec_polys")
+        arrays[f"{k}.scores"] = numpy.asarray(page["rec_scores"])
+        arrays[f"{k}.boxes"] = numpy.asarray(page["rec_boxes"])
+        if polys is not None:
+            polys = [numpy.asarray(poly) for poly in polys]
+            arrays[f"{k}.poly_sizes"] = numpy.array([len(poly) for poly in polys], dtype=numpy.int64)
+            arrays[f"{k}.polys"] = numpy.concatenate(polys) if polys else numpy.zeros((0, 2))
+        part = {"texts": [str(t) for t in page["rec_texts"]], "polys": polys is not None, "pre": None}
+        preprocessed = page.get("doc_preprocessor_res")
+        if preprocessed:
+            getter = preprocessed.get if hasattr(preprocessed, "get") else (lambda _key: None)
+            angle, image = getter("angle"), getter("output_img")
+            part["pre"] = {"angle": None if angle is None else int(angle), "image": None}
+            if isinstance(image, numpy.ndarray):
+                turn = _turn_of_input(path, image)
+                if turn is None:
+                    arrays[f"{k}.image"] = image
+                    turn = {"stored": True}
+                part["pre"]["image"] = turn
+            elif image is not None and hasattr(image, "shape"):
+                part["pre"]["image"] = {"shape": [int(v) for v in image.shape]}
+        return part
+
+    @staticmethod
+    def _page(data, k, part, path):
+        import numpy
+        page = {"rec_texts": list(part["texts"]), "rec_scores": data[f"{k}.scores"], "rec_boxes": data[f"{k}.boxes"],
+                "rec_polys": None}
+        if part["polys"]:
+            sizes = data[f"{k}.poly_sizes"]
+            page["rec_polys"] = numpy.split(data[f"{k}.polys"], numpy.cumsum(sizes)[:-1]) if len(sizes) else []
+        if part["pre"] is not None:
+            image, kept = None, part["pre"]["image"]
+            if kept and kept.get("stored"):
+                image = data[f"{k}.image"]
+            elif kept and "turns" in kept:
+                image = numpy.ascontiguousarray(numpy.rot90(_input_image(path, kept["mode"]), kept["turns"]))
+            elif kept and "shape" in kept:
+                image = _ImageShape(kept["shape"])
+            page["doc_preprocessor_res"] = {"angle": part["pre"]["angle"], "output_img": image}
+        return page
+
+
+def _input_image(path, mode):
+    """The pixels of an image file, as « RGB », « BGR » (OpenCV's order) or « L »."""
+    import numpy
+    from PIL import Image
+    with Image.open(path) as picture:
+        pixels = numpy.asarray(picture.convert("L" if mode == "L" else "RGB"))
+    return pixels[:, :, ::-1] if mode == "BGR" else pixels
+
+
+def _turn_of_input(path, image):
+    """``{"mode", "turns"}`` when ``image`` is the input image turned by
+    quarter turns (numpy.rot90), else None."""
+    import numpy
+    for mode in ("BGR", "RGB", "L"):
+        try:
+            pixels = _input_image(path, mode)
+        except (OSError, ValueError):
+            return None
+        if pixels.dtype != image.dtype or pixels.ndim != image.ndim:
+            continue
+        for turns in range(4):
+            turned = numpy.rot90(pixels, turns)
+            if turned.shape == image.shape and numpy.array_equal(turned, image):
+                return {"mode": mode, "turns": turns}
+    return None
+
+
+def _same_reading(original, stored, path):
+    """What the tool reads in two PaddleOCR page results is the same."""
+    import numpy
+    if raw_result(original, path) != raw_result(stored, path):
+        return False
+    images = []
+    for page in (original, stored):
+        preprocessed = page.get("doc_preprocessor_res") or {}
+        images.append(preprocessed.get("output_img") if hasattr(preprocessed, "get") else None)
+    if isinstance(images[0], numpy.ndarray):
+        return (isinstance(images[1], numpy.ndarray) and images[0].dtype == images[1].dtype
+                and numpy.array_equal(images[0], images[1]))
+    return getattr(images[0], "shape", None) == getattr(images[1], "shape", None)
 
 
 def _image_size(path):
@@ -810,15 +1014,62 @@ def read_page(predict, png):
     result = predict(str(png))
     if not result:
         return dict(EMPTY_RESULT)
-    raw = raw_result(result[0], png)
+    page, raw = result[0], raw_result(result[0], png)
     if raw["angle"] in (90, 180, 270) and not plainly_read(raw):
         upright = predict(str(png), use_doc_orientation_classify=False)
         if upright:
             plain = raw_result(upright[0], png)
             if ocr_layout.reading_weight(plain) > ocr_layout.reading_weight(raw):
                 plain["rejected_angle"] = raw["angle"]
-                return plain
+                page, raw = upright[0], plain
+    inks = box_inks(page, png, raw)
+    if inks is not None:
+        raw["ink"] = inks
     return raw
+
+
+# The text of the back of the sheet seen through the paper is pale: its ink
+# is measured in each box, as the darkness of the 2nd percentile of the box
+# (the darkest strokes) against the paper (90th percentile of the page), in
+# share of the paper's lightness.  Measured on the bench (bench/README.md):
+# the boxes read from the back of the sheet reach 0.15 to 0.37 of the ink of
+# the well-read boxes of their page; the boxes of the front read below 0.80
+# (the only ones that may be dropped) at least 0.92, faded or not, but for a
+# lone « 7 » (0.61); the well-read ones at least 0.79 (lighter headers).
+# ocr_layout.drop_garbled_boxes compares the two.
+INK_PERCENTILE = 2
+PAPER_PERCENTILE = 90
+
+
+def box_inks(page, png, raw):
+    """Ink of each box of ``raw`` (see above), measured in the image the
+    boxes refer to: the image turned by PaddleOCR's classifier when it gives
+    it, else ``png`` when the page was not turned.  None when it cannot be
+    measured (no numpy, unreadable image)."""
+    try:
+        import numpy
+        preprocessed = page.get("doc_preprocessor_res") or {}
+        image = preprocessed.get("output_img") if hasattr(preprocessed, "get") else None
+        if isinstance(image, numpy.ndarray):
+            grey = image.astype(numpy.float32)
+            grey = grey.mean(axis=2) if grey.ndim == 3 else grey
+        elif not raw.get("angle"):
+            from PIL import Image
+            with Image.open(png) as picture:
+                grey = numpy.asarray(picture.convert("L"), dtype=numpy.float32)
+        else:
+            return None
+        paper = float(numpy.percentile(grey[::4, ::4], PAPER_PERCENTILE))
+        if paper <= 0:
+            return None
+        inks = []
+        for x1, y1, x2, y2 in raw["boxes"]:
+            region = grey[max(0, y1):max(0, y2), max(0, x1):max(0, x2)]
+            darkest = float(numpy.percentile(region, INK_PERCENTILE)) if region.size else None
+            inks.append(None if darkest is None else round(max(0.0, paper - darkest) / paper, 3))
+        return inks
+    except (ImportError, OSError, ValueError, TypeError, AttributeError):
+        return None
 
 
 NUMBER_ZOOM = 2  # enlargement of the places read again for a lost list number
@@ -917,10 +1168,6 @@ def _overlap(box, other):
     return max(0.0, width) * max(0.0, height) / area
 
 
-def recognise(worker, ocr, png):
-    return read_page(lambda path, **options: worker.call(lambda: ocr.predict(path, **options)), png)
-
-
 # ---------------------------------------------------------------------------
 # Dictionaries and LLM
 # ---------------------------------------------------------------------------
@@ -971,15 +1218,20 @@ class SpellChecker:
         return None if unknown is None else words - unknown
 
     def unknown(self, words, french_only=False):
-        """Subset of ``words`` that no dictionary knows; None if the check failed."""
+        """Subset of ``words`` that no dictionary knows; None if the check failed.
+
+        A word with a letter whose sign French never uses (« penșion »,
+        « Dvořák ») is checked by the French dictionary alone: the English
+        one accepts such words as pieces (« pen » + « ion »)."""
         remaining = set(words)
-        for dictionary in self.dictionaries[:1] if french_only else self.dictionaries:
-            if not remaining:
-                break
-            flagged = self._flagged(dictionary, sorted(remaining))
+        for k, dictionary in enumerate(self.dictionaries[:1] if french_only else self.dictionaries):
+            asked = remaining if k == 0 else {w for w in remaining if not ocr_core.has_foreign_sign(w)}
+            if not asked:
+                continue
+            flagged = self._flagged(dictionary, sorted(asked))
             if flagged is None:
                 return None
-            remaining &= flagged
+            remaining -= asked - flagged
         return remaining
 
 
@@ -1050,24 +1302,55 @@ def output_for(source, args, several):
 
 
 class Engine:
-    """PaddleOCR, loaded at the first page that needs it, kept for the next files."""
+    """PaddleOCR, loaded at the first page that needs it, kept for the next files.
 
-    def __init__(self, threads=None):
-        self.threads = threads
+    Every reading goes through ``predict``: the page (read_page, with its
+    orientation checks) and the places read again (recover_list_numbers).
+    With the cache of the bench (PaddleCache, OCR_PADDLE_CACHE), an image
+    already read is not read again, and PaddleOCR is loaded only for an
+    image that is not in the cache; the messages stay the same.
+    """
+
+    def __init__(self, threads=None, settings=None):
+        self.settings = paddle_settings(threads, settings)  # settings: PADDLE_SETTINGS by default
         self.worker = None
         self.ocr = None
+        self.started = False
+        self.cache = PaddleCache.from_environment(self.settings)
 
     def recognise(self, png, report):
-        if self.ocr is None:
+        if not self.started:
             report.log("Initialisation de PaddleOCR…")
-            self.worker = PaddleThread()
-            self.ocr = load_paddle(self.worker, self.threads)
+            if self.cache is None:
+                self._load()
+            self.started = True
             report.advance(WEIGHT_PADDLE_INIT)
-        return recognise(self.worker, self.ocr, png)
+        return read_page(self.predict, png)
+
+    def _load(self):
+        if self.ocr is None:
+            worker = PaddleThread()
+            self.ocr = load_paddle(worker, settings=self.settings)
+            self.worker = worker
 
     def predict(self, path, **options):
-        """PaddleOCR's own result for one image (engine already loaded)."""
-        return self.worker.call(lambda: self.ocr.predict(path, **options))
+        """PaddleOCR's own result for one image."""
+        if self.cache is not None:
+            found = self.cache.load(path, options)
+            if found is not None:
+                return found
+        self._load()
+        result = self.worker.call(lambda: self.ocr.predict(path, **options))
+        if self.cache is not None:
+            self.cache.store(path, options, result)
+        return result
+
+
+# Causes of the lines dropped as not text of the page (ocr_layout.drop_garbled_boxes).
+GARBLED_CAUSES = {
+    "verso": "texte du verso vu par transparence (encre pâle, aucun mot connu)",
+    "illisible": "suite de lettres et de chiffres sans mot connu (verso ou taches lus comme du texte)",
+}
 
 
 def _page_notes(number, total, page):
@@ -1083,8 +1366,8 @@ def _page_notes(number, total, page):
     if page.dropped:
         details.append(f"{ocr_core.plural(page.dropped, 'tache écartée', 'taches écartées')}")
     if page.garbled:
-        details.append(ocr_core.plural(len(page.garbled), "ligne illisible écartée", "lignes illisibles écartées")
-                       + " (texte du verso vu par transparence, ou taches lues comme des lettres)")
+        details.append(ocr_core.plural(len(page.garbled), "ligne écartée", "lignes écartées")
+                       + " (pas du texte de la page, voir ci-dessous)")
     if page.speck_dots:
         details.append(ocr_core.plural(page.speck_dots, "point parasite retiré", "points parasites retirés")
                        + " (tache lue comme un point entre deux mots)")
@@ -1097,6 +1380,11 @@ def _page_notes(number, total, page):
                        + " (accent ou lettre mal lus, d'après les dictionnaires) : "
                        + ", ".join(f"{wrong} → {right}" for wrong, right in page.word_fixes))
     infos.append(f"Page {number}/{total} : " + ", ".join(details) + ".")
+    for cause, label in GARBLED_CAUSES.items():
+        texts = [text for text, why in page.garbled if why == cause]
+        if texts:
+            infos.append(f"Page {number} : {ocr_core.plural(len(texts), 'ligne écartée', 'lignes écartées')}, "
+                         f"{label} : " + " ; ".join(f"« {text} »" for text in texts) + ".")
     if not page.items:
         warnings.append(f"Page {number} : aucun texte reconnu (page blanche ou image seule).")
     elif page.mean_score and page.mean_score < ocr_layout.LOW_PAGE_SCORE:
@@ -1127,12 +1415,67 @@ def removed_lines_summary(removed, limit=5):
     return [message + "."]
 
 
+class Job:
+    """One document being converted: what run() and its stages share."""
+
+    def __init__(self, source, output, kind, args, work):
+        self.source, self.output, self.kind, self.args, self.work = source, output, kind, args, work
+        self.use_llm = args.model is not None
+        self.stages = 5 if self.use_llm else 4
+        self.pages, self.password = 0, None
+        self.images = []                 # page images of an image file
+        self.from_text, self.compared = set(), set()  # pages taken from the text layer / to compare with it
+        self.scanned = []                # pages read by the OCR
+        self.raw_pages, self.text_pages = [], []
+        self.resolutions = {}            # page → resolution of the image read
+        self.garbled = []                # lines dropped as not text of the page: {page, text, cause}
+
+    def save_raw(self, n, raw):
+        """Raw result of page ``n`` in the work folder (and in --raw-dir)."""
+        (self.work / f"page-{n:04d}.json").write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+        if self.args.raw_dir:
+            target = Path(self.args.raw_dir) / self.source.stem
+            target.mkdir(parents=True, exist_ok=True)
+            (target / f"page-{n}.json").write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+
+
 def run(source, args, report, engine, several=False):
+    """Convert one document: checks, then the stages, in a work folder kept
+    after a failure (unless --cleanup-on-error) and removed otherwise."""
     started = time.monotonic()
     output = output_for(source, args, several)
-    use_llm = args.model is not None
+    kind = check_job(source, output, args)
+    WORK_ROOT.mkdir(parents=True, exist_ok=True)
+    prune_old_workdirs()
+    work = Path(tempfile.mkdtemp(prefix=f"{time.strftime('%Y%m%d-%H%M%S')}-", dir=WORK_ROOT))
+    # The GUI removes this folder itself if it ever has to kill the pipeline.
+    report.emit("workdir", path=str(work))
+    job = Job(source, output, kind, args, work)
+    keep_work = False
+    try:
+        read_stage(job, report, engine)
+        recognition_stage(job, report, engine)
+        checker, texts, removed = layout_stage(job, report, engine)
+        total_applied = 0
+        if job.use_llm:
+            texts, total_applied = llm_step(args.model, texts, checker, report, work, job.stages)
+        write_stage(job, report, texts, removed, total_applied, started)
+    except Cancelled:
+        raise
+    except BaseException:
+        # An empty folder tells nothing (password, invalid PDF): not kept.
+        keep_work = not args.cleanup_on_error and any(work.iterdir())
+        if keep_work:
+            report.kept_workdir = str(work)
+        raise
+    finally:
+        if not keep_work:
+            shutil.rmtree(work, ignore_errors=True)
 
-    # -- Checks -----------------------------------------------------------
+
+def check_job(source, output, args):
+    """Checks before any work (input, output folder and file, tools, LLM
+    model); creates the --output-dir folder.  Returns the input kind."""
     if not source.is_file():
         raise PipelineError(f"Fichier introuvable : {source}")
     if output == source:
@@ -1157,201 +1500,207 @@ def run(source, args, report, engine, several=False):
     if kind is None:
         raise PipelineError(f"{source.name} n'est ni un PDF ni une image (PNG, JPEG, TIFF, BMP, WEBP).")
     check_tools()
-    if use_llm:
+    if args.model is not None:
         args.model = check_model(args.model)
+    return kind
 
-    WORK_ROOT.mkdir(parents=True, exist_ok=True)
-    prune_old_workdirs()
-    work = Path(tempfile.mkdtemp(prefix=f"{time.strftime('%Y%m%d-%H%M%S')}-", dir=WORK_ROOT))
-    # The GUI removes this folder itself if it ever has to kill the pipeline.
-    report.emit("workdir", path=str(work))
-    keep_work = False
-    total_stages = 5 if use_llm else 4
+
+def read_stage(job, report, engine):
+    """1. Pages of the document, text layer and pages to read by the OCR."""
+    args, source = job.args, job.source
+    report.stage(1, job.stages, "Lecture du document")
+    layer_logs, layer_warnings = [], []
+    if job.kind == "PDF":
+        job.pages, job.password = open_pdf(source, args.password)
+        info = inspect_text_layer(source, job.password)
+        coverage = page_image_coverage(source, job.pages, job.password) if info["pages"] else None
+        job.from_text, layer_logs, layer_warnings, job.compared = text_layer_pages(info, job.pages, args.text_layer,
+                                                                                   coverage)
+    else:
+        job.images = image_pages(source, job.work)
+        job.pages = len(job.images)
+    report.log(f"{'PDF' if job.kind == 'PDF' else 'Image ' + job.kind} : {source.name} — "
+               f"{ocr_core.plural(job.pages, 'page')}")
+    report.log(f"Résultat : {job.output}")
+    for message in layer_logs:
+        report.log(message)
+    for message in layer_warnings:
+        report.warn(message)
+    if job.from_text:
+        which = "" if len(job.from_text) == job.pages else f" ({_page_list(job.from_text)})"
+        report.log(f"Texte du PDF utilisé tel quel pour {ocr_core.plural(len(job.from_text), 'page')}{which} "
+                   "(page numérique : pas d'OCR nécessaire).")
+    job.scanned = [n for n in range(1, job.pages + 1) if n not in job.from_text]
+    report.log("Correction LLM : " + (args.model if job.use_llm else "aucune"))
+    report.total = (len(job.scanned) * (WEIGHT_RENDER + WEIGHT_PADDLE) + len(job.from_text) * WEIGHT_TEXT_PAGE
+                    + job.pages * (WEIGHT_LAYOUT + (WEIGHT_LLM if job.use_llm else 0))
+                    + (WEIGHT_PADDLE_INIT if job.scanned and not engine.started else 0))
+    job.raw_pages = [None] * job.pages
+    job.text_pages = text_layer_raw_pages(source, job.password) if job.from_text or job.compared else []
+    for n in job.from_text:
+        if n <= len(job.text_pages):
+            job.raw_pages[n - 1] = job.text_pages[n - 1]
+        report.advance(WEIGHT_TEXT_PAGE)
+
+
+def recognition_stage(job, report, engine):
+    """2. The scanned pages read by PaddleOCR, very noisy ones cleaned first."""
+    report.stage(2, job.stages, "Reconnaissance du texte (PaddleOCR)")
+    if not job.scanned:
+        report.log("Aucune page à reconnaître.")
+    for n in job.scanned:
+        recognise_page(job, n, report, engine)
+    job.raw_pages = [r if r is not None else {"texts": [], "scores": [], "boxes": []} for r in job.raw_pages]
+
+
+def recognise_page(job, n, report, engine):
+    image = render_page(job.source, n, job.work, job.password) if job.kind == "PDF" else job.images[n - 1]
+    report.advance(WEIGHT_RENDER)
+    page_started = time.monotonic()
     try:
-        # -- 1. Reading ---------------------------------------------------
-        report.stage(1, total_stages, "Lecture du document")
-        if kind == "PDF":
-            pages, password = open_pdf(source, args.password)
-            info = inspect_text_layer(source, password)
-            coverage = page_image_coverage(source, pages, password) if info["pages"] else None
-            from_text, layer_logs, layer_warnings, compared = text_layer_pages(info, pages, args.text_layer,
-                                                                               coverage)
-        else:
-            images = image_pages(source, work)
-            pages, info, from_text = len(images), {"pages": {}, "ocr_layer": False}, set()
-            layer_logs, layer_warnings, password, compared = [], [], None, set()
-        report.log(f"{'PDF' if kind == 'PDF' else 'Image ' + kind} : {source.name} — {ocr_core.plural(pages, 'page')}")
-        report.log(f"Résultat : {output}")
-        for message in layer_logs:
+        job.resolutions[n] = DPI if job.kind == "PDF" else image_dpi(job.source, n)  # the page copy has lost it
+        grain, specks = page_noise(image, job.resolutions[n])
+    except (ImportError, OSError, ValueError) as exc:  # not measurable: PaddleOCR will say why
+        print(f"Bruit de la page {n} non mesuré : {exc}", file=sys.stderr)
+        grain, specks = 0.0, 0.0
+    cleaned = noisy_page(grain, specks)
+    if cleaned:
+        filtered = median_filtered(image, job.resolutions[n])
+        image.unlink(missing_ok=True)
+        image = filtered
+    raw = engine.recognise(image, report)
+    raw["seconds"] = round(time.monotonic() - page_started, 1)
+    raw["noise"] = {"grain": round(grain, 2), "specks": round(specks, 1)}
+    if cleaned:
+        raw["median"] = True
+    image.unlink(missing_ok=True)  # 26 MB a page; the recognised result is kept
+    job.raw_pages[n - 1] = raw
+    job.save_raw(n, raw)
+    if raw.get("median"):
+        report.log(f"Page {n}/{job.pages} lue en {format_seconds(raw['seconds'])} ; image très bruitée "
+                   f"(grain {french_number(grain)}, {french_number(specks)} points isolés pour "
+                   "10 000 pixels), nettoyée au préalable par un filtre médian 3 × 3.")
+    else:
+        report.log(f"Page {n}/{job.pages} lue en {format_seconds(raw['seconds'])}.")
+    report.advance(WEIGHT_PADDLE)
+
+
+def layout_stage(job, report, engine):
+    """3. Layout of the pages, text layers compared, lost list numbers read
+    again, notes on each page.  Returns ``(checker, texts, removed lines)``."""
+    report.stage(3, job.stages, "Mise en page (colonnes, paragraphes, listes, tableaux)")
+    checker = SpellChecker()
+    if not checker.available:
+        report.warn("Dictionnaires indisponibles (sudo apt install enchant-2 hunspell-fr hunspell-en-us) : "
+                    "les mots coupés en fin de ligne sont recollés sans vérification.")
+    known = checker.known_words if checker.available else None
+    analysed, texts = ocr_core.build_pages(job.raw_pages, known, markdown=job.args.markdown)
+    adopt_text_layers(job, report, known, analysed, texts)
+    analysed, texts = recover_lost_numbers(job, report, engine, known, analysed, texts)
+    removed = [{"page": n, "text": text, "kind": kind}
+               for n, page in enumerate(analysed, 1) for text, kind in page.furniture_lines]
+    job.garbled = [{"page": n, "text": text, "cause": cause}
+                   for n, page in enumerate(analysed, 1) for text, cause in page.garbled]
+    numbers = sum(1 for line in removed if line["kind"] == "number")
+    for n, page in enumerate(analysed, 1):
+        infos, warnings = _page_notes(n, job.pages, page)
+        for message in infos:
             report.log(message)
-        for message in layer_warnings:
+        for message in warnings:
             report.warn(message)
-        if from_text:
-            which = "" if len(from_text) == pages else f" ({_page_list(from_text)})"
-            report.log(f"Texte du PDF utilisé tel quel pour {ocr_core.plural(len(from_text), 'page')}{which} "
-                       "(page numérique : pas d'OCR nécessaire).")
-        scanned = [n for n in range(1, pages + 1) if n not in from_text]
-        report.log("Correction LLM : " + (args.model if use_llm else "aucune"))
-        report.total = (len(scanned) * (WEIGHT_RENDER + WEIGHT_PADDLE) + len(from_text) * WEIGHT_TEXT_PAGE
-                        + pages * (WEIGHT_LAYOUT + (WEIGHT_LLM if use_llm else 0))
-                        + (WEIGHT_PADDLE_INIT if scanned and engine.ocr is None else 0))
-        raw_pages = [None] * pages
-        text_pages = text_layer_raw_pages(source, password) if from_text or compared else []
-        if from_text:
-            for n in from_text:
-                if n <= len(text_pages):
-                    raw_pages[n - 1] = text_pages[n - 1]
-                report.advance(WEIGHT_TEXT_PAGE)
+        report.advance(WEIGHT_LAYOUT)
+    report.log(f"Retirés : {ocr_core.plural(len(removed) - numbers, 'en-tête ou pied de page', 'en-têtes ou pieds de page')}, "
+               f"{ocr_core.plural(numbers, 'numéro de page', 'numéros de page')}.")
+    for message in removed_lines_summary(removed):
+        report.log(message)
+    for index, missing in ocr_layout.numbering_gaps(analysed):
+        listed = ", ".join(f"« {n}. »" for n in missing)
+        report.warn(f"Page {index + 1} : la liste numérotée saute {listed} (numéro{'s' if len(missing) > 1 else ''} "
+                    "peut-être perdu par l'OCR) ; vérifier ce passage.")
+    if not any(t.strip() for t in texts):
+        raise PipelineError("Aucun texte n'a été reconnu dans le document.")
+    return checker, texts, removed
 
-        # -- 2. Recognition -------------------------------------------------
-        report.stage(2, total_stages, "Reconnaissance du texte (PaddleOCR)")
-        if not scanned:
-            report.log("Aucune page à reconnaître.")
-        resolutions = {}
-        for n in scanned:
-            image = render_page(source, n, work, password) if kind == "PDF" else images[n - 1]
-            report.advance(WEIGHT_RENDER)
-            page_started = time.monotonic()
-            try:
-                resolutions[n] = DPI if kind == "PDF" else image_dpi(source, n)  # the page copy has lost it
-                grain, specks = page_noise(image, resolutions[n])
-            except (ImportError, OSError, ValueError) as exc:  # not measurable: PaddleOCR will say why
-                print(f"Bruit de la page {n} non mesuré : {exc}", file=sys.stderr)
-                grain, specks = 0.0, 0.0
-            cleaned = noisy_page(grain, specks)
-            if cleaned:
-                filtered = median_filtered(image, resolutions[n])
-                image.unlink(missing_ok=True)
-                image = filtered
-            raw = engine.recognise(image, report)
-            raw["seconds"] = round(time.monotonic() - page_started, 1)
-            raw["noise"] = {"grain": round(grain, 2), "specks": round(specks, 1)}
-            if cleaned:
-                raw["median"] = True
-            image.unlink(missing_ok=True)  # 26 MB a page; the recognised result is kept
-            raw_pages[n - 1] = raw
-            (work / f"page-{n:04d}.json").write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
-            if args.raw_dir:
-                target = Path(args.raw_dir) / source.stem
-                target.mkdir(parents=True, exist_ok=True)
-                (target / f"page-{n}.json").write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
-            if raw.get("median"):
-                report.log(f"Page {n}/{pages} lue en {format_seconds(raw['seconds'])} ; image très bruitée "
-                           f"(grain {french_number(grain)}, {french_number(specks)} points isolés pour "
-                           "10 000 pixels), nettoyée au préalable par un filtre médian 3 × 3.")
-            else:
-                report.log(f"Page {n}/{pages} lue en {format_seconds(raw['seconds'])}.")
-            report.advance(WEIGHT_PADDLE)
-        raw_pages = [r if r is not None else {"texts": [], "scores": [], "boxes": []} for r in raw_pages]
 
-        # -- 3. Layout ----------------------------------------------------
-        report.stage(3, total_stages, "Mise en page (colonnes, paragraphes, listes, tableaux)")
-        checker = SpellChecker()
-        if not checker.available:
-            report.warn("Dictionnaires indisponibles (sudo apt install enchant-2 hunspell-fr hunspell-en-us) : "
-                        "les mots coupés en fin de ligne sont recollés sans vérification.")
-        known = checker.known_words if checker.available else None
-        analysed, texts = ocr_core.build_pages(raw_pages, known, markdown=args.markdown)
-        for n in sorted(n for n in compared if n <= len(text_pages)):
-            with_layer = raw_pages[:n - 1] + [text_pages[n - 1]] + raw_pages[n:]
-            layer_analysed, layer_texts = ocr_core.build_pages(with_layer, known, markdown=args.markdown)
-            share = layer_agreement(layer_texts[n - 1], texts[n - 1])
-            percent = french_number(100 * share).removesuffix(",0")
-            if share >= LAYER_AGREEMENT:  # this page only: the others keep their reading
-                raw_pages[n - 1], analysed[n - 1], texts[n - 1] = with_layer[n - 1], layer_analysed[n - 1], \
-                    layer_texts[n - 1]
-                from_text.add(n)
-                scanned.remove(n)
-                report.log(f"Page {n} : texte intégré repris tel quel : il concorde à {percent} % avec la "
-                           "lecture de l'OCR (page numérique posée sur une image de fond).")
-            else:
-                report.warn(f"Page {n} : image pleine page dont le texte intégré diffère de la lecture de "
-                            f"l'OCR (concordance {percent} % : tampon, OCR d'un copieur ou d'un logiciel) ; "
-                            "la lecture de l'OCR est gardée (en ligne de commande, --text-layer use reprend "
-                            "le texte intégré).")
-        areas = ocr_layout.lost_number_areas(analysed) if scanned and engine.ocr is not None else []
-        if areas:
-            def page_image(number):
-                if kind == "PDF":
-                    image = render_page(source, number, work, password)
-                else:
-                    image = image_pages(source, work, only=number)[0]
-                if not raw_pages[number - 1].get("median"):
-                    return image
-                cleaned = median_filtered(image, resolutions.get(number, DPI))  # the image that was read
-                image.unlink(missing_ok=True)
-                return cleaned
-            recovered = recover_list_numbers(areas, raw_pages, page_image, engine.predict, work)
-            for number, token in recovered:
-                report.log(f"Page {number} : numéro de liste « {token} » retrouvé par une seconde lecture, "
-                           "à pleine résolution, de la marge de la liste.")
-            if recovered:
-                analysed, texts = ocr_core.build_pages(raw_pages, known, markdown=args.markdown)
-                for n in sorted({number for number, _token in recovered}):
-                    raw = raw_pages[n - 1]
-                    (work / f"page-{n:04d}.json").write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
-                    if args.raw_dir:
-                        (Path(args.raw_dir) / source.stem / f"page-{n}.json").write_text(
-                            json.dumps(raw, ensure_ascii=False), encoding="utf-8")
-        removed = [{"page": n, "text": text, "kind": kind}
-                   for n, page in enumerate(analysed, 1) for text, kind in page.furniture_lines]
-        numbers = sum(1 for line in removed if line["kind"] == "number")
-        furniture = len(removed) - numbers
-        for n, page in enumerate(analysed, 1):
-            infos, warnings = _page_notes(n, pages, page)
-            for message in infos:
-                report.log(message)
-            for message in warnings:
-                report.warn(message)
-            report.advance(WEIGHT_LAYOUT)
-        report.log(f"Retirés : {ocr_core.plural(furniture, 'en-tête ou pied de page', 'en-têtes ou pieds de page')}, "
-                   f"{ocr_core.plural(numbers, 'numéro de page', 'numéros de page')}.")
-        for message in removed_lines_summary(removed):
-            report.log(message)
-        for index, missing in ocr_layout.numbering_gaps(analysed):
-            numbers = ", ".join(f"« {n}. »" for n in missing)
-            report.warn(f"Page {index + 1} : la liste numérotée saute {numbers} (numéro{'s' if len(missing) > 1 else ''} "
-                        "peut-être perdu par l'OCR) ; vérifier ce passage.")
-        if not any(t.strip() for t in texts):
-            raise PipelineError("Aucun texte n'a été reconnu dans le document.")
+def adopt_text_layers(job, report, known, analysed, texts):
+    """Pages covered by an image that also hold a text layer: the layer is
+    taken as it is (in place in ``analysed`` and ``texts``) when it agrees
+    with the reading of the OCR (LAYER_AGREEMENT)."""
+    markdown = job.args.markdown
+    for n in sorted(n for n in job.compared if n <= len(job.text_pages)):
+        with_layer = job.raw_pages[:n - 1] + [job.text_pages[n - 1]] + job.raw_pages[n:]
+        layer_analysed, layer_texts = ocr_core.build_pages(with_layer, known, markdown=markdown)
+        share = layer_agreement(layer_texts[n - 1], texts[n - 1])
+        percent = french_number(100 * share).removesuffix(",0")
+        if share >= LAYER_AGREEMENT:  # this page only: the others keep their reading
+            job.raw_pages[n - 1], analysed[n - 1], texts[n - 1] = with_layer[n - 1], layer_analysed[n - 1], \
+                layer_texts[n - 1]
+            job.from_text.add(n)
+            job.scanned.remove(n)
+            report.log(f"Page {n} : texte intégré repris tel quel : il concorde à {percent} % avec la "
+                       "lecture de l'OCR (page numérique posée sur une image de fond).")
+        else:
+            report.warn(f"Page {n} : image pleine page dont le texte intégré diffère de la lecture de "
+                        f"l'OCR (concordance {percent} % : tampon, OCR d'un copieur ou d'un logiciel) ; "
+                        "la lecture de l'OCR est gardée (en ligne de commande, --text-layer use reprend "
+                        "le texte intégré).")
 
-        # -- 4. LLM corrections ---------------------------------------------
-        total_applied = 0
-        if use_llm:
-            texts, total_applied = llm_step(args.model, texts, checker, report, work, total_stages)
 
-        # -- 5. Assembly --------------------------------------------------
-        report.stage(total_stages, total_stages, "Assemblage et écriture du fichier")
-        document = ocr_core.join_pages(texts, marker=args.page_marker, markdown=args.markdown)
-        document, leftovers = ocr_core.remove_footer_lines(document)
-        for line in leftovers:
-            report.warn(f"Pied de page résiduel retiré : {line.strip()}")
-        if not document.strip():
-            raise PipelineError("Le texte final est vide.")
-        if output.exists() and not args.overwrite:
-            raise PipelineError(f"Le fichier {output} a été créé pendant le traitement ; il n'est pas remplacé.")
-        # A cancellation arriving now is held back until "done" is sent, so
-        # that the GUI never reports "no file written" for a written file.
-        with cancellation_deferred():
-            write_atomically(output, document)
-            report.emit(
-                "done", output=str(output), pages=pages, characters=len(document),
-                footers=furniture + len(leftovers), page_numbers=numbers, text_layer_pages=len(from_text),
-                removed=removed + [{"page": None, "text": line.strip(), "kind": "classification"}
-                                   for line in leftovers],
-                corrections=total_applied, seconds=round(time.monotonic() - started, 1),
-            )
-    except Cancelled:
-        raise
-    except BaseException:
-        # An empty folder tells nothing (password, invalid PDF): not kept.
-        keep_work = not args.cleanup_on_error and any(work.iterdir())
-        if keep_work:
-            report.kept_workdir = str(work)
-        raise
-    finally:
-        if not keep_work:
-            shutil.rmtree(work, ignore_errors=True)
+def recover_lost_numbers(job, report, engine, known, analysed, texts):
+    """List numbers the OCR lost, read again in the margin of their list;
+    returns ``(analysed, texts)``, laid out again when one is found."""
+    areas = ocr_layout.lost_number_areas(analysed) if job.scanned and engine.started else []
+    if not areas:
+        return analysed, texts
+
+    def page_image(number):
+        if job.kind == "PDF":
+            image = render_page(job.source, number, job.work, job.password)
+        else:
+            image = image_pages(job.source, job.work, only=number)[0]
+        if not job.raw_pages[number - 1].get("median"):
+            return image
+        cleaned = median_filtered(image, job.resolutions.get(number, DPI))  # the image that was read
+        image.unlink(missing_ok=True)
+        return cleaned
+
+    recovered = recover_list_numbers(areas, job.raw_pages, page_image, engine.predict, job.work)
+    for number, token in recovered:
+        report.log(f"Page {number} : numéro de liste « {token} » retrouvé par une seconde lecture, "
+                   "à pleine résolution, de la marge de la liste.")
+    if not recovered:
+        return analysed, texts
+    for n in sorted({number for number, _token in recovered}):
+        job.save_raw(n, job.raw_pages[n - 1])
+    return ocr_core.build_pages(job.raw_pages, known, markdown=job.args.markdown)
+
+
+def write_stage(job, report, texts, removed, total_applied, started):
+    """Last stage: pages joined, leftover footers removed, file written."""
+    args, output = job.args, job.output
+    report.stage(job.stages, job.stages, "Assemblage et écriture du fichier")
+    document = ocr_core.join_pages(texts, marker=args.page_marker, markdown=args.markdown)
+    document, leftovers = ocr_core.remove_footer_lines(document)
+    for line in leftovers:
+        report.warn(f"Pied de page résiduel retiré : {line.strip()}")
+    if not document.strip():
+        raise PipelineError("Le texte final est vide.")
+    if output.exists() and not args.overwrite:
+        raise PipelineError(f"Le fichier {output} a été créé pendant le traitement ; il n'est pas remplacé.")
+    numbers = sum(1 for line in removed if line["kind"] == "number")
+    # A cancellation arriving now is held back until "done" is sent, so
+    # that the GUI never reports "no file written" for a written file.
+    with cancellation_deferred():
+        write_atomically(output, document)
+        report.emit(
+            "done", output=str(output), pages=job.pages, characters=len(document),
+            footers=len(removed) - numbers + len(leftovers), page_numbers=numbers,
+            text_layer_pages=len(job.from_text),
+            removed=removed + [{"page": None, "text": line.strip(), "kind": "classification"}
+                               for line in leftovers],
+            garbled=job.garbled,
+            corrections=total_applied, seconds=round(time.monotonic() - started, 1),
+        )
 
 
 def llm_step(model, texts, checker, report, work, total_stages):

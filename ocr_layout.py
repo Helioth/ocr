@@ -1,7 +1,8 @@
 """Page layout analysis of OCR results (standard library only).
 
 PaddleOCR gives, for each page, text lines with their polygon and a
-recognition score.  This module turns them into readable text:
+recognition score; ocr_pipeline adds the darkness of the ink of each box.
+This module turns them into readable text:
 
 1. **Clean-up of the boxes.**  Characters that cannot belong to a French or
    English document (CJK ideographs produced by the multilingual model on
@@ -11,27 +12,46 @@ recognition score.  This module turns them into readable text:
 2. **Skew.**  The angle of the page is the median angle of its long text
    lines, measured on the polygons; every box is rotated back by this angle,
    so that a scan tilted by 2 or 3 degrees is read line by line.
-3. **Running headers and footers.**  Lines in the top or bottom band of the
+3. **Lines that are not text of the page** (drop_garbled_boxes, needs the
+   dictionaries).  A box read with a low score, with few known words, is
+   removed when its ink is pale next to the ink of the page (the back of a
+   thin sheet seen through the paper, read in mirror), or, without an ink
+   measure, when it is plainly no text (letters and digits mixed in most
+   of its words, no number the page could hold).  An address, a line in
+   German or a list of names stays.  The removed lines are kept, with their
+   cause, for the journal.
+4. **Running headers and footers.**  Lines in the top or bottom band of the
    page that are a page number (« - 3 - », « Page 3 sur 8 », « 3/8 », or
    « 3 » when the numbers follow the pages), a classification reference
    (« C2-Standard-C2-02 »), a combination of both, or that repeat at the
-   same place on most pages are removed; a row of figures, a year alone or
-   footnotes that differ by their numbers stay (see remove_furniture).
-4. **Regions and columns** by recursive XY-cut: the page is cut along the
+   same place on most pages are removed.  On a one-page document, a line
+   apart at the edge whose last (or first) cell is the page number and
+   whose rest looks like a running title (a spaced dash or a year) is
+   removed too.  A row of figures, a year alone, footnotes that differ by
+   their numbers, or the last line of a form (« Annexes  1 ») stay (see
+   remove_furniture).
+5. **Regions and columns** by recursive XY-cut: the page is cut along the
    widest blank band; a vertical cut is made only between two real text
    columns (side by side, each with long lines), so that a table stays row
    by row and a two-column page is read column after column.
-5. **Lines, paragraphs, lists, tables.**  Within a region, boxes are grouped
-   into lines; a new block starts after a larger vertical gap, before a list
-   marker (•, –, a), 1., …), after a line that ended on purpose (the first
-   word of the next line would have fitted), and around table rows (lines
-   made of cells separated by wide blank spaces).
-6. **Joining.**  The lines of a paragraph are joined; a word cut at the end
+6. **Lines, paragraphs, lists, tables.**  Within a region, boxes are grouped
+   into lines; a speck read as a bullet at the start of a line that goes on
+   from the line above is removed.  A new block starts after a larger
+   vertical gap, before a list marker (•, –, a), 1., …), after a line that
+   ended on purpose (the first word of the next line would have fitted),
+   when a list whose items hang under their text gives way to a line at
+   the margin of its markers, and around table rows (lines made of cells
+   separated by wide blank spaces).  Indents are measured from the local
+   left margin (the nearest lines), so that a page left slightly askew
+   does not seem indented at its bottom.
+7. **Joining.**  The lines of a paragraph are joined; a word cut at the end
    of a line (« collabo- / rateurs ») is glued back when the dictionaries
    know the whole word, a real compound keeps its hyphen (« week-end »).
 
-The result is a list of blocks per page, rendered as plain text (tables with
-tab-separated cells) or Markdown.
+The thresholds are named constants at the top of the module, each with the
+unit it is measured in and, where it was set on the bench, the measure
+behind it.  The result is a list of blocks per page, rendered as plain text
+(tables with tab-separated cells) or Markdown.
 """
 
 import difflib
@@ -41,27 +61,100 @@ import re
 import statistics
 
 # ---------------------------------------------------------------------------
-# Tunable constants (all distances are relative to the median line height)
+# Tunable constants.  Units: « lines » are line heights (of the line
+# concerned, or the median of the page), « chars » are character widths of
+# the line, shares are of the text width or of the page.  Measured on the
+# synthetic bench (bench/README.md) unless stated otherwise.
 # ---------------------------------------------------------------------------
 
+# Boxes (analyse_boxes)
 MIN_SCORE = 0.30            # boxes below are dropped
-LOW_SCORE_SHORT = 0.50      # ... and short boxes (≤ 3 characters) below this
-TINY_HEIGHT = 0.45          # one or two characters smaller than this × median height: specks
-MAX_SKEW_DEGREES = 15.0
+SURE_SCORE = 1.0            # score of a box given without one (raw pages built by hand)
+LOW_SCORE_SHORT = 0.50      # ... and short boxes (SHORT_BOX_CHARS or fewer) below this
+SHORT_BOX_CHARS = 3
+SPECK_MAX_CHARS = 2         # a speck read as signs: one or two characters
+TINY_HEIGHT = 0.45          # lines: a speck box is lower than this × the median height...
+TINY_MAX_SCORE = 0.95       # ... and read below this score (a real « 1 » or « a » is read at 0.99)
+MIN_EXTENT = 1.0            # pixels: floor of a size, so that nothing is divided by zero
+
+# Skew (page_skew)
+MAX_SKEW_DEGREES = 15.0     # a larger angle is not a skew (a page turned by 90° is the classifier's)
+MIN_SKEW_DEGREES = 0.1      # below, the boxes are used as read (no rotation)
+NO_SKEW = 0.0
+LONG_LINE_RATIO = 3         # a line longer than this × its height gives the angle
+MIN_SKEW_LINES = 3          # fewer long lines: no angle measured
+
+# Lines (group_lines)
+SAME_LINE_TOLERANCE = 0.45  # lines: boxes whose centres are closer are on one line...
+SAME_LINE_MAX_OVERLAP = 0.5  # ... unless they overlap by more than this share of the narrower one
+
+# Running headers and footers (remove_furniture)
 TOP_BAND = 0.10             # running headers: top 10 % of the page
 BOTTOM_BAND = 0.12          # running footers: bottom 12 % of the page
-PARAGRAPH_PITCH = 1.30      # line pitch above this × median pitch: new paragraph
-TABLE_GAP = 1.2             # blank space between cells: at least this × line height
+MAX_FURNITURE_CHARS = 90    # a longer line is never a page number or a classification reference
+EDGE_TOLERANCE = 0.5        # lines: two band lines this close in height are level with each other
+RUNNING_SIMILARITY = 0.85   # difflib ratio of two lines, numbers aside, to be the same running line
+RUNNING_MIN_CHARS = 4       # shorter band lines (numbers counted as one sign) are not compared
+DISTINCT_MIN_CHARS = 6      # a line known by its text alone (no repetition needed) is at least this long
+MIN_RUNNING_PAGES = 2       # a running line, or a numbering of bare numbers, is seen on 2 pages at least
+MISREAD_NUMBER_MIN_PAGES = 3  # from this many pages, one number misread does not break a running line
+
+# Regions and columns (xy_cut)
 COLUMN_MIN_WIDTH = 0.25     # a text column has lines wider than this × text width
 NARROW_COLUMN_MIN_WIDTH = 0.10  # ... or, for a side column whose lines run on as sentences, than this
-FLOATING_INDENT = 0.25      # blocks indented more than this × text width (addresses, dates)
+NARROW_COLUMN_MIN_LINES = 3  # such a side column has this many lines at least...
+NARROW_COLUMN_RUN_ONS = 2   # ... of which this many continue the sentence of the line above
+COLUMN_MIN_GAP = 0.5        # lines: narrowest blank between two columns
+COLUMN_MIN_OVERLAP = 0.5    # two columns share this share of the height of the shorter one
+COLUMN_CUT_MIN_BOXES = 3    # a part with more boxes may be cut into columns (see _slices_columns)
+SAME_CUT_TOLERANCE = 3      # lines: two vertical cuts this close are the same gutter
+MAX_CUT_DEPTH = 60          # recursion limit of the XY-cut
+
+# Blocks (split_blocks)
+PARAGRAPH_PITCH = 1.30      # line pitch above this × median pitch: new paragraph
+GAP_MAX_PITCHES = 2         # ... except a sentence that goes on across a gap under this many pitches
+BODY_SIZE = 1.0             # lines: size of body text (a title in a larger font has wider gaps)
+PITCH_MAX_LINES = 2.2       # lines: two lines further apart are not consecutive lines of a paragraph
+DEFAULT_PITCH = 1.25        # lines: pitch of a page without two consecutive lines
+TABLE_GAP = 1.2             # blank space between cells: at least this × line height
+TABLE_MIN_ROWS = 2          # a table has two rows at least
+FLOATING_INDENT = 0.25      # blocks indented more than this × region width (addresses, dates)
+FULL_LINE_SLACK = 2         # chars: a line that ends closer to the right edge is a full line
+INDENT_CHARS = 1.5          # chars: a line that starts further right is indented
+WORD_ROOM_CHARS = 2         # chars: a word fits at the end of a line with this much room more (space, margin)
 CONTINUATION_ROOM = 2.0     # a sentence that goes on is cut only if the next word fitted this many times
 LOCAL_MARGIN_LINES = 6      # lines before and after a line that give its left margin
 
-# Page orientation and reliability
+# Headings (_mark_headings)
+HEADING_MAX_WORDS = 14      # a longer block is not a heading
+HEADING_MAX_LINES = 2
+NUMBERED_HEADING_MAX_WORDS = 12  # « 1. Objet » longer than this is a list item
+LONE_HEADING_MAX_WORDS = 8  # a short line alone before a list, a table or a paragraph
+HEADING_SIZE = 1.25         # lines: text this much larger than the median is a heading...
+TITLE_SIZE = 1.4            # ... and from this size a level 1 title
+
+# Lost list numbers (lost_number_areas)
+NUMBER_AREA_MIN_HEIGHT = 0.8  # lines: less room between two items holds no lost number
+NUMBER_AREA_LEFT_CHARS = 3  # chars: the area to read again starts this far left of the numbers...
+NUMBER_AREA_RIGHT_CHARS = 5  # ... and ends this far right of them
+NUMBER_AREA_MARGIN = 0.2    # lines: margin above and below the area
+
+# French spacing (french_spacing)
+FRENCH_SPACING_MIN = 3      # spaced « ; : ! ? » that make a French text...
+FRENCH_PERCENT_MIN = 2      # ... spaced « % »...
+FRENCH_SPACING_RATIO = 2    # ... and as many times more spaced signs than tight ones
+
+# Page reliability
 LOW_PAGE_SCORE = 0.85       # mean recognition score below: the page is reported
-GARBLED_SCORE = 0.80        # a box read below this, made of words unknown to the dictionaries: dropped
-GARBLED_KNOWN_SHARE = 0.25  # ... when less than this share of its words is known
+
+# Lines that are not text of the page (drop_garbled_boxes)
+GARBLED_SCORE = 0.80        # only boxes read below this score are candidates...
+GARBLED_KNOWN_SHARE = 0.25  # ... whose words known to the dictionaries make less than this share of the letters
+WELL_READ_SCORE = 0.90      # the boxes read from this score give the ink of the text of the page
+LIGHT_INK = 0.5             # a box whose ink is lighter than this × that of the page: the back of the sheet
+                            # (measured: 0.15 to 0.37 for the back; 0.61 and more for the front, 0.92 but for one box)
+GARBLED_MIN_WORDS = 2       # without ink measure: a box of fewer words stays (a name read with difficulty)
+GARBLED_MIXED_SHARE = 0.5   # ... and at least this share of its words mix letters and digits (« 29nnoz19q »)
 
 _CJK = re.compile(r"[\u2e80-\u2fff\u3000-\u303f\u3040-\u30ff\u3100-\u31ff\u3400-\u4dbf\u4e00-\u9fff"
                   r"\ua000-\ua4cf\uac00-\ud7af\uf900-\ufaff]")
@@ -103,19 +196,20 @@ CLASSIFICATION = re.compile(
 class Item:
     """One recognised box, in the de-skewed page frame."""
 
-    __slots__ = ("text", "score", "x1", "y1", "x2", "y2")
+    __slots__ = ("text", "score", "x1", "y1", "x2", "y2", "ink")
 
-    def __init__(self, text, score, x1, y1, x2, y2):
+    def __init__(self, text, score, x1, y1, x2, y2, ink=None):
         self.text, self.score = text, score
         self.x1, self.y1, self.x2, self.y2 = x1, y1, x2, y2
+        self.ink = ink  # darkness of the ink of the box (ocr_pipeline.box_inks), None if not measured
 
     @property
     def h(self):
-        return max(1.0, self.y2 - self.y1)
+        return max(MIN_EXTENT, self.y2 - self.y1)
 
     @property
     def w(self):
-        return max(1.0, self.x2 - self.x1)
+        return max(MIN_EXTENT, self.x2 - self.x1)
 
     @property
     def cy(self):
@@ -162,12 +256,12 @@ def clean_box_text(text):
 def _weighted_median(pairs):
     pairs = sorted(pairs)
     total = sum(w for _, w in pairs)
-    acc = 0.0
+    acc = 0
     for value, weight in pairs:
         acc += weight
         if acc >= total / 2:
             return value
-    return 0.0
+    return NO_SKEW
 
 
 def page_skew(polys):
@@ -185,12 +279,12 @@ def page_skew(polys):
         dx, dy = ((x1 - x0) + (x2 - x3)) / 2, ((y1 - y0) + (y2 - y3)) / 2
         length = math.hypot(dx, dy)
         height = (math.hypot(x3 - x0, y3 - y0) + math.hypot(x2 - x1, y2 - y1)) / 2
-        if dx > 0 and length > 3 * max(1.0, height):
+        if dx > 0 and length > LONG_LINE_RATIO * max(MIN_EXTENT, height):
             pairs.append((math.degrees(math.atan2(dy, dx)), length))
-    if len(pairs) < 3:
-        return 0.0
+    if len(pairs) < MIN_SKEW_LINES:
+        return NO_SKEW
     angle = _weighted_median(pairs)
-    return angle if abs(angle) <= MAX_SKEW_DEGREES else 0.0
+    return angle if abs(angle) <= MAX_SKEW_DEGREES else NO_SKEW
 
 
 def _rotate(points, angle, centre):
@@ -218,7 +312,7 @@ class PageAnalysis:
         self.word_fixes = []            # (wrong, right): misread words corrected (ocr_core.repair_words)
         self.speck_dots = 0             # full stops read on specks, removed (ocr_core.drop_speck_dots)
         self.number_fixes = []          # (wrong, right): letters read for digits (ocr_core.repair_numbers)
-        self.garbled = []               # boxes dropped as unreadable (drop_garbled_boxes)
+        self.garbled = []               # (text, cause): boxes dropped as not text of the page (drop_garbled_boxes)
 
     @property
     def characters(self):
@@ -232,17 +326,20 @@ def analyse_boxes(raw):
     available, ``polys`` (4 points each), ``width``, ``height``, ``angle``.
     """
     texts = list(raw.get("texts") or [])
-    scores = list(raw.get("scores") or [1.0] * len(texts))
+    scores = list(raw.get("scores") or [SURE_SCORE] * len(texts))
     boxes = list(raw.get("boxes") or [])
     polys = raw.get("polys") or None
     if polys is not None and len(polys) != len(texts):
         polys = None
+    inks = raw.get("ink") or []
+    if len(inks) != len(texts):
+        inks = [None] * len(texts)
     width, height = float(raw.get("width") or 0), float(raw.get("height") or 0)
-    skew = page_skew(polys) if polys else 0.0
+    skew = page_skew(polys) if polys else NO_SKEW
     if not width or not height:
         xs = [p[2] for p in boxes] + [p[0] for p in boxes]
         ys = [p[3] for p in boxes] + [p[1] for p in boxes]
-        width, height = (max(xs) if xs else 1.0), (max(ys) if ys else 1.0)
+        width, height = (max(xs) if xs else MIN_EXTENT), (max(ys) if ys else MIN_EXTENT)
     centre = (width / 2, height / 2)
 
     candidates = []
@@ -252,16 +349,16 @@ def analyse_boxes(raw):
         else:
             x1, y1, x2, y2 = (float(v) for v in boxes[k])
             points = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
-        if abs(skew) >= 0.1:
+        if abs(skew) >= MIN_SKEW_DEGREES:
             points = _rotate(points, skew, centre)
         xs, ys = [p[0] for p in points], [p[1] for p in points]
-        candidates.append((str(text), float(scores[k]), min(xs), min(ys), max(xs), max(ys)))
+        candidates.append((str(text), float(scores[k]), min(xs), min(ys), max(xs), max(ys), inks[k]))
 
     heights = [c[5] - c[3] for c in candidates if clean_box_text(c[0])]
-    median_height = statistics.median(heights) if heights else 1.0
+    median_height = statistics.median(heights) if heights else MIN_EXTENT
     items, dropped = [], 0
-    weighted = total = 0.0
-    for text, score, x1, y1, x2, y2 in candidates:
+    weighted = total = 0
+    for text, score, x1, y1, x2, y2, ink in candidates:
         cleaned = clean_box_text(text)
         if text.strip():
             weighted += score * len(text.strip())
@@ -269,13 +366,13 @@ def analyse_boxes(raw):
         if not cleaned:
             dropped += bool(text.strip())
             continue
-        short = len(cleaned) <= 3
-        tiny = len(cleaned) <= 2 and (y2 - y1) < TINY_HEIGHT * median_height and score < 0.95
+        short = len(cleaned) <= SHORT_BOX_CHARS
+        tiny = len(cleaned) <= SPECK_MAX_CHARS and (y2 - y1) < TINY_HEIGHT * median_height and score < TINY_MAX_SCORE
         if score < MIN_SCORE or (short and score < LOW_SCORE_SHORT) or tiny:
             dropped += 1
             continue
-        items.append(Item(cleaned, score, x1, y1, x2, y2))
-    mean_score = weighted / total if total else 0.0
+        items.append(Item(cleaned, score, x1, y1, x2, y2, ink))
+    mean_score = weighted / total if total else 0
     page = PageAnalysis(items, width, height, skew, dropped, mean_score, raw.get("angle"))
     page.rejected_angle = raw.get("rejected_angle")
     return page
@@ -286,7 +383,7 @@ def reading_weight(raw):
     read with a score of at least MIN_SCORE, of their letters times their
     score.  Digits do not count: « 2026 » or « 344 » are read the same way
     up or down.  A page read upside down gives few letters, with low scores."""
-    weight = 0.0
+    weight = 0
     for text, score in zip(raw.get("texts") or [], raw.get("scores") or []):
         if score >= MIN_SCORE:
             weight += score * sum(c.isalpha() for c in str(text))
@@ -338,11 +435,11 @@ def group_lines(items):
     median_height = statistics.median(i.h for i in items)
     lines = []  # [cy sum, count, items]
     for item in sorted(items, key=lambda i: (i.cy, i.x1)):
-        tolerance = 0.45 * max(median_height, item.h)
+        tolerance = SAME_LINE_TOLERANCE * max(median_height, item.h)
         best = None
         for line in lines:
             distance = abs(item.cy - line[0] / line[1])
-            if distance <= tolerance and not any(_h_overlap(item, other) > 0.5 * min(item.w, other.w)
+            if distance <= tolerance and not any(_h_overlap(item, other) > SAME_LINE_MAX_OVERLAP * min(item.w, other.w)
                                                  for other in line[2]):
                 if best is None or distance < best[0]:
                     best = (distance, line)
@@ -380,7 +477,7 @@ def is_furniture_text(text):
     Two numbers side by side (« 2024 352 ») are not: a row of figures.
     """
     text = text.strip()
-    if not text or len(text) > 90:
+    if not text or len(text) > MAX_FURNITURE_CHARS:
         return False
     if is_page_number(text) or is_classification(text):
         return True
@@ -414,7 +511,7 @@ def _band_lines(page):
 
 def _outermost(line, band, lines):
     """No other line of the same band is closer to the page edge."""
-    margin = 0.5 * line.h
+    margin = EDGE_TOLERANCE * line.h
     if band == "top":
         return all(other.y1 >= line.y1 - margin for other, b in lines if b == band)
     return all(other.y2 <= line.y2 + margin for other, b in lines if b == band)
@@ -431,9 +528,9 @@ def _blank_before(line, band, page, band_lines):
     in_band = {id(i) for other, _ in band_lines for i in other.items}
     body = [i for i in page.items if id(i) not in in_band]
     if band == "top":
-        below = [i.y1 for i in body if i.y1 >= line.y2 - 0.5 * line.h]
+        below = [i.y1 for i in body if i.y1 >= line.y2 - EDGE_TOLERANCE * line.h]
         return not below or min(below) - line.y2 >= line.h
-    above = [i.y2 for i in body if i.y2 <= line.y1 + 0.5 * line.h]
+    above = [i.y2 for i in body if i.y2 <= line.y1 + EDGE_TOLERANCE * line.h]
     return not above or line.y1 - max(above) >= line.h
 
 
@@ -447,7 +544,7 @@ def _same_running_line(a, b, page_gap, page_count):
     (« 1 Voir l'annexe 2 » / « 2 Voir l'annexe 3 », footnotes) make
     different lines.  Returns None (different), "same" or "numbered".
     """
-    if difflib.SequenceMatcher(None, _furniture_key(a), _furniture_key(b)).ratio() < 0.85:
+    if difflib.SequenceMatcher(None, _furniture_key(a), _furniture_key(b)).ratio() < RUNNING_SIMILARITY:
         return None
     numbers_a, numbers_b = _NUMBERS.findall(a), _NUMBERS.findall(b)
     if len(numbers_a) == len(numbers_b):  # compared in place
@@ -463,7 +560,7 @@ def _same_running_line(a, b, page_gap, page_count):
     old, new = changes[0]
     if len(old) == len(new) == 1 and int(new[0]) - int(old[0]) == page_gap:
         return "numbered"
-    return "same" if len(old) + len(new) == 1 or page_count >= 3 else None
+    return "same" if len(old) + len(new) == 1 or page_count >= MISREAD_NUMBER_MIN_PAGES else None
 
 
 # A page number « n/m » (« 2/2 », « Page 2 sur 3 ») at either end of a line,
@@ -488,19 +585,36 @@ def _same_but_page_number(a, b):
                     continue
                 head = page_of[:found.start()] + page_of[found.end():]
                 other_head = other[:misread.start()] + other[misread.end():]
-                if len(_furniture_key(head)) >= 6 and _same_running_line(head, other_head, 0, 2) == "same":
+                if len(_furniture_key(head)) >= DISTINCT_MIN_CHARS and _same_running_line(head, other_head, 0, 2) == "same":
                     return True
     return False
+
+
+# What a running title holds and a line of data does not: a spaced dash or
+# bar between its parts (« Journal – janvier »), or a year.
+_RUNNING_TITLE_MARK = re.compile(r"\s[–—|·•-]\s|(?<!\d)(?:19|20)\d\d(?!\d)")
+_FIGURES_ONLY = re.compile(r"[\d\s.,'’%-]+")
 
 
 def _numbered_edge_line(line, band, index, band_lines, page):
     """A line apart at the edge of the page whose first or last cell, set
     apart, is the number of the page (``index`` + 1): a running header or
-    footer even on a single page (« L'Écho de la Vallée – janvier 2027   1 »)."""
-    cells = line.cell_texts()
-    if len(cells) < 2 or len(_furniture_key(line.text)) < 6:
+    footer even on a single page (« L'Écho de la Vallée – janvier 2027   1 »).
+
+    The rest of the line must look like a running title: a spaced dash or a
+    year (_RUNNING_TITLE_MARK), no « : » and no cell of figures.  The last
+    line of a form or a table whose last cell is 1 stays (« Annexes  1 »,
+    « Total  12  1 », « Signature :  1 »)."""
+    cells = [c.strip() for c in line.cell_texts()]
+    if len(cells) < 2 or len(_furniture_key(line.text)) < DISTINCT_MIN_CHARS:
         return False
-    if not any(_BARE_NUMBER.fullmatch(c.strip()) and int(c) == index + 1 for c in (cells[0], cells[-1])):
+    for number, rest in ((cells[0], cells[1:]), (cells[-1], cells[:-1])):
+        if _BARE_NUMBER.fullmatch(number) and int(number) == index + 1:
+            break
+    else:
+        return False
+    title = " ".join(rest)
+    if ":" in title or any(_FIGURES_ONLY.fullmatch(c) for c in rest) or not _RUNNING_TITLE_MARK.search(title):
         return False
     return _outermost(line, band, band_lines) and _blank_before(line, band, page, band_lines)
 
@@ -526,78 +640,102 @@ def remove_furniture(pages):
       « n/m » misread on one page (« 172 » for « 1/2 ») does not prevent
       the match (_same_but_page_number);
     - a line apart at the edge of the page whose first or last cell is the
-      number of the page, even on a one-page document (_numbered_edge_line).
+      number of the page and whose rest looks like a running title (a
+      spaced dash or a year), even on a one-page document
+      (_numbered_edge_line).
 
     A row of figures (« 2024  352  298 ») or a year alone (« 2026 ») is never
     taken for a page number.  Removed lines are kept, as ``(text, kind)``
     with kind "number" or "running", in ``page.furniture_lines`` and their
     texts in ``page.furniture``.
     """
-    bands = [_band_lines(page) for page in pages]
-    # Bare numbers: does a numbering follow the pages?
-    offsets = {}
-    bare = {}
-    for p, lines in enumerate(bands):
-        seen = set()
-        for k, (line, band) in enumerate(lines):
-            cells = line.cell_texts()
-            if len(cells) == 1 and _BARE_NUMBER.fullmatch(cells[0]):
-                value = int(cells[0])
-                bare[(p, k)] = value
-                if (band, value - p) not in seen:
-                    seen.add((band, value - p))
-                    offsets[(band, value - p)] = offsets.get((band, value - p), 0) + 1
-    confirmed = {key for key, count in offsets.items() if count >= 2}
-
-    def page_number(p, k, line, band):
-        value = bare[(p, k)]
-        if (band, value - p) in confirmed:
-            return True
-        if any((band, v - p) in confirmed for (q, j), v in bare.items() if q == p and j != k):
-            return False  # the page has its confirmed number elsewhere
-        return value <= MAX_BARE_PAGE_NUMBER and _outermost(line, band, bands[p])
-
-    def running(p, line, band):
-        if not _detached(line, band, pages[p], bands[p]):
-            return False
-        found = 1
-        for q, other_lines in enumerate(bands):
-            if q == p:
-                continue
-            for other, other_band in other_lines:
-                if other_band != band or len(_furniture_key(other.text)) < 4:
-                    continue
-                match = _same_running_line(line.text, other.text, q - p, len(pages))
-                if match == "same" or (match == "numbered" and _outermost(line, band, bands[p])
-                                       and _outermost(other, band, other_lines)) or (
-                        _same_but_page_number(line.text, other.text)):
-                    found += 1
-                    break
-        return found >= 2 and found * 2 >= len(pages)
-
-    for p, (page, lines) in enumerate(zip(pages, bands)):
-        doomed = []
-        for k, (line, band) in enumerate(lines):
-            cells = line.cell_texts()
-            kind = None
-            if (p, k) in bare:
-                kind = "number" if page_number(p, k, line, band) else None
-            elif is_furniture_text(line.text) or (
-                    any(is_classification(c) for c in cells)
-                    and all(is_classification(c) or is_page_number(c) or len(c) <= 2 for c in cells)
-                    and sum(1 for c in cells if is_page_number(c)) <= 1):
-                kind = "number" if is_page_number(line.text) else "running"
-            elif len(pages) >= 2 and len(_furniture_key(line.text)) >= 4 and running(p, line, band):
-                kind = "running"
-            elif _numbered_edge_line(line, band, p, lines, page):
-                kind = "running"
-            if kind:
-                doomed.append((line, kind))
+    finder = _FurnitureFinder(pages)
+    for p, page in enumerate(pages):
+        doomed = [(line, kind) for k, (line, band) in enumerate(finder.bands[p])
+                  if (kind := finder.kind(p, k, line, band))]
         if doomed:
             removed = {id(i) for line, _ in doomed for i in line.items}
             page.items = [i for i in page.items if id(i) not in removed]
             page.furniture.extend(line.text for line, _ in doomed)
             page.furniture_lines.extend((line.text, kind) for line, kind in doomed)
+
+
+def _marked_furniture(line):
+    """A page number in an explicit form, a classification reference, or
+    both, with at most one number and specks of SPECK_MAX_CHARS signs next
+    to the reference."""
+    cells = line.cell_texts()
+    return is_furniture_text(line.text) or (
+        any(is_classification(c) for c in cells)
+        and all(is_classification(c) or is_page_number(c) or len(c) <= SPECK_MAX_CHARS for c in cells)
+        and sum(1 for c in cells if is_page_number(c)) <= 1)
+
+
+class _FurnitureFinder:
+    """The rules of remove_furniture over the band lines of all the pages:
+    ``kind(p, k, line, band)`` is "number", "running" or None for line ``k``
+    of the bands of page index ``p``."""
+
+    def __init__(self, pages):
+        self.pages = pages
+        self.bands = [_band_lines(page) for page in pages]
+        self.bare, self.confirmed = self._bare_numbers()
+
+    def kind(self, p, k, line, band):
+        if (p, k) in self.bare:
+            return "number" if self._bare_page_number(p, k, line, band) else None
+        if _marked_furniture(line):
+            return "number" if is_page_number(line.text) else "running"
+        if (len(self.pages) >= MIN_RUNNING_PAGES and len(_furniture_key(line.text)) >= RUNNING_MIN_CHARS
+                and self._repeats(p, line, band)):
+            return "running"
+        if _numbered_edge_line(line, band, p, self.bands[p], self.pages[p]):
+            return "running"
+        return None
+
+    def _bare_numbers(self):
+        """Lines made of a bare number, ``{(p, k): value}``, and the numberings
+        that follow the pages: ``(band, value - page index)`` seen on
+        MIN_RUNNING_PAGES pages at least."""
+        offsets, bare = {}, {}
+        for p, lines in enumerate(self.bands):
+            seen = set()
+            for k, (line, band) in enumerate(lines):
+                cells = line.cell_texts()
+                if len(cells) == 1 and _BARE_NUMBER.fullmatch(cells[0]):
+                    value = int(cells[0])
+                    bare[(p, k)] = value
+                    if (band, value - p) not in seen:
+                        seen.add((band, value - p))
+                        offsets[(band, value - p)] = offsets.get((band, value - p), 0) + 1
+        return bare, {key for key, count in offsets.items() if count >= MIN_RUNNING_PAGES}
+
+    def _bare_page_number(self, p, k, line, band):
+        value = self.bare[(p, k)]
+        if (band, value - p) in self.confirmed:
+            return True
+        if any((band, v - p) in self.confirmed for (q, j), v in self.bare.items() if q == p and j != k):
+            return False  # the page has its confirmed number elsewhere
+        return value <= MAX_BARE_PAGE_NUMBER and _outermost(line, band, self.bands[p])
+
+    def _repeats(self, p, line, band):
+        """The line, apart from the body, repeats in the same band on
+        MIN_RUNNING_PAGES pages at least and on half of the pages."""
+        if not _detached(line, band, self.pages[p], self.bands[p]):
+            return False
+        found = 1
+        for q, other_lines in enumerate(self.bands):
+            if q != p and any(self._same_line(p, line, q, other, band) for other, other_band in other_lines
+                              if other_band == band and len(_furniture_key(other.text)) >= RUNNING_MIN_CHARS):
+                found += 1
+        return found >= MIN_RUNNING_PAGES and found * 2 >= len(self.pages)
+
+    def _same_line(self, p, line, q, other, band):
+        match = _same_running_line(line.text, other.text, q - p, len(self.pages))
+        return (match == "same"
+                or (match == "numbered" and _outermost(line, band, self.bands[p])
+                    and _outermost(other, band, self.bands[q]))
+                or _same_but_page_number(line.text, other.text))
 
 
 # ---------------------------------------------------------------------------
@@ -623,13 +761,13 @@ def _vertical_cut(items, text_width, median_height):
     best, right = None, ordered[0].x2
     for k in range(1, len(ordered)):
         gap = ordered[k].x1 - right
-        if gap >= 0.5 * median_height:
+        if gap >= COLUMN_MIN_GAP * median_height:
             left_part, right_part = ordered[:k], ordered[k:]
             if _side_by_side(left_part, right_part, text_width):
                 top = max(min(i.y1 for i in left_part), min(i.y1 for i in right_part))
                 bottom = min(max(i.y2 for i in left_part), max(i.y2 for i in right_part))
                 shorter = min(max(i.y2 for i in part) - min(i.y1 for i in part) for part in (left_part, right_part))
-                if bottom - top >= 0.5 * shorter and (best is None or gap > best[0]):
+                if bottom - top >= COLUMN_MIN_OVERLAP * shorter and (best is None or gap > best[0]):
                     best = (gap, k, (right + ordered[k].x1) / 2)
         right = max(right, ordered[k].x2)
     return ordered, best
@@ -652,8 +790,8 @@ def _side_by_side(left, right, text_width):
     if narrow is None or max(i.w for i in narrow) < NARROW_COLUMN_MIN_WIDTH * text_width:
         return False
     lines = group_lines(narrow)
-    return len(lines) >= 3 and sum(1 for a, b in zip(lines, lines[1:]) if _goes_on(a, b)
-                                   and b.text[:1].islower()) >= 2
+    return len(lines) >= NARROW_COLUMN_MIN_LINES and sum(1 for a, b in zip(lines, lines[1:]) if _goes_on(a, b)
+                                                         and b.text[:1].islower()) >= NARROW_COLUMN_RUN_ONS
 
 
 def xy_cut(items, text_width, median_height, key="", depth=0):
@@ -664,7 +802,7 @@ def xy_cut(items, text_width, median_height, key="", depth=0):
     a two-column block in two (the parts above and below would each be cut
     into columns at the same place): the next widest band is tried then.
     """
-    if len(items) <= 1 or depth > 60:
+    if len(items) <= 1 or depth > MAX_CUT_DEPTH:
         return [(key, items)]
     by_x, vertical = _vertical_cut(items, text_width, median_height)
     if vertical is not None:
@@ -682,11 +820,11 @@ def xy_cut(items, text_width, median_height, key="", depth=0):
 
 
 def _slices_columns(upper, lower, text_width, median_height):
-    up = _vertical_cut(upper, text_width, median_height)[1] if len(upper) > 3 else None
+    up = _vertical_cut(upper, text_width, median_height)[1] if len(upper) > COLUMN_CUT_MIN_BOXES else None
     if up is None:
         return False
-    down = _vertical_cut(lower, text_width, median_height)[1] if len(lower) > 3 else None
-    return down is not None and abs(up[2] - down[2]) < 3 * median_height
+    down = _vertical_cut(lower, text_width, median_height)[1] if len(lower) > COLUMN_CUT_MIN_BOXES else None
+    return down is not None and abs(up[2] - down[2]) < SAME_CUT_TOLERANCE * median_height
 
 
 def regions(items, text_width, median_height):
@@ -740,7 +878,7 @@ def _table_runs(lines):
         if line is not None and _is_table_row(line):
             run.append(k)
             continue
-        if len(run) >= 2:
+        if len(run) >= TABLE_MIN_ROWS:
             rows.update(run)
         run = []
     return rows
@@ -799,7 +937,7 @@ def _ended_on_purpose(line, following, right_edge, margins=None):
     if re.search(r"[^\W\d_][-‐\u00ad]$", line.text):
         return False  # a word cut at the line end
     in_list = margins is not None and all(
-        one.x1 - margin > 1.5 * one.char_width for one, margin in zip((line, following), margins))
+        one.x1 - margin > INDENT_CHARS * one.char_width for one, margin in zip((line, following), margins))
     if in_list and line.text.rstrip().endswith(";"):
         return True  # « ; » ends the items of a list
     if line.text.rstrip().endswith(":") and _indented(following, line):
@@ -837,7 +975,23 @@ def _closes_hanging_item(before, line, following):
     if before is None or not _sentence_ended(line) or not _indented(line, following):
         return False
     return (MARKER.match(before.text) is not None and _indented(line, before)) or (
-        abs(before.x1 - line.x1) <= 1.5 * line.char_width and _indented(before, following))
+        abs(before.x1 - line.x1) <= INDENT_CHARS * line.char_width and _indented(before, following))
+
+
+def _leaves_hanging_list(hanging, previous, line):
+    """``previous`` is a one-line item (its marker starts it) of a list whose
+    items hang under their text (``hanging``: seen on an item above), and
+    ``line``, back at the margin of the markers, is no item: the list ends
+    (« c) une solution mixte… de chauffage. » / « La variante a) présente… »).
+    The sentence of the item must end, or ``line`` start with a capital."""
+    return (hanging and MARKER.match(previous.text) is not None and MARKER.match(line.text) is None
+            and abs(line.x1 - previous.x1) <= INDENT_CHARS * line.char_width
+            and (_sentence_ended(previous) or line.text[:1].isupper()))
+
+
+def _hangs(block):
+    """An item block whose second line hangs under its text."""
+    return block.kind == "item" and len(block.lines) > 1 and _indented(block.lines[1], block.lines[0])
 
 
 def _local_margins(lines):
@@ -850,14 +1004,14 @@ def _local_margins(lines):
 
 
 def _indented(following, line):
-    """``following`` starts further right than ``line`` (by 1.5 characters)."""
-    return following.x1 - line.x1 > 1.5 * following.char_width
+    """``following`` starts further right than ``line`` (by INDENT_CHARS characters)."""
+    return following.x1 - line.x1 > INDENT_CHARS * following.char_width
 
 
-def _first_word_fits(line, following, right_edge, factor=1.0):
+def _first_word_fits(line, following, right_edge, factor=1):
     """Would the first word of ``following`` have fitted at the end of ``line``
     (with ``factor`` times the room it needs)?"""
-    needed = (len(_first_word(following.text)) + 2) * following.char_width
+    needed = (len(_first_word(following.text)) + WORD_ROOM_CHARS) * following.char_width
     return line.x2 + factor * needed < right_edge
 
 
@@ -874,9 +1028,10 @@ def split_blocks(lines, pitch, left_edge, right_edge, text_left, text_width, med
         return []
     table_rows = _table_runs(lines)
     margins = _local_margins(lines)
-    region_width = max(right_edge - left_edge, 1.0)
+    region_width = max(right_edge - left_edge, MIN_EXTENT)
     blocks = []
     current, gap_before, start = [lines[0]], True, 0
+    hanging = False  # the items of the current list hang under their text (_leaves_hanging_list)
 
     def kind_of(index):
         if index in table_rows:
@@ -888,8 +1043,8 @@ def split_blocks(lines, pitch, left_edge, right_edge, text_left, text_width, med
         distance = line.cy - previous.cy
         gap = distance > PARAGRAPH_PITCH * pitch
         if gap and median_height:
-            size = max(1.0, (previous.h + line.h) / 2 / median_height)
-            gap = (distance >= 2 * pitch * size or not _goes_on(previous, line)
+            size = max(BODY_SIZE, (previous.h + line.h) / 2 / median_height)
+            gap = (distance >= GAP_MAX_PITCHES * pitch * size or not _goes_on(previous, line)
                    or _first_word_fits(previous, line, right_edge)
                    or _indented(line, previous))
         in_table, was_table = k in table_rows, (k - 1) in table_rows
@@ -900,14 +1055,16 @@ def split_blocks(lines, pitch, left_edge, right_edge, text_left, text_width, med
         # lines of a narrow column on the right are not « floating ».
         floating = (previous.x1 - left_edge > FLOATING_INDENT * region_width
                     and line.x1 - left_edge > FLOATING_INDENT * region_width
-                    and previous.x2 < right_edge - 2 * line.char_width)
+                    and previous.x2 < right_edge - FULL_LINE_SLACK * line.char_width)
         before = lines[k - 2] if k >= 2 else None
         if not (gap or in_table or was_table or MARKER.match(line.text) is not None
                 or _ended_on_purpose(previous, line, right_edge, margins[k - 1:k + 1]) or floating
-                or _opens_indented_lines(previous, line) or _closes_hanging_item(before, previous, line)):
+                or _opens_indented_lines(previous, line) or _closes_hanging_item(before, previous, line)
+                or _leaves_hanging_list(hanging, previous, line)):
             current.append(line)
             continue
         blocks.append(Block(kind_of(start), current, gap_before))
+        hanging = _hangs(blocks[-1]) or (hanging and blocks[-1].kind == "item")
         current, gap_before, start = [line], gap, k
     blocks.append(Block(kind_of(start), current, gap_before))
     return blocks
@@ -1030,33 +1187,69 @@ def _mark_headings(blocks, median_height):
             words = block.text.split()
             previous = blocks[k - 1] if k else None
             in_list = previous is not None and previous.kind == "item" and not block.gap_before
-            if (len(block.lines) == 1 and _NUMBERED_HEADING.match(block.text) and len(words) <= 12
+            if (len(block.lines) == 1 and _NUMBERED_HEADING.match(block.text) and len(words) <= NUMBERED_HEADING_MAX_WORDS
                     and block.text[-1] not in ".,;:" and following is not None and not in_list
                     and (following.kind in ("para", "table")
                          or (following.kind == "item" and not _NUMBERED_ITEM.match(following.text)))):
                 block.heading = True
                 block.heading_level = 3 if re.match(r"^\d{1,2}\.\d", block.text) else 2
             continue
-        if block.kind != "para" or len(block.lines) > 2:
+        if block.kind != "para" or len(block.lines) > HEADING_MAX_LINES:
             continue
         text = block.text
         words = text.split()
-        if not words or len(words) > 14 or text[-1] in ".,;:" or not (text[0].isupper() or text[0].isdigit()):
+        if not words or len(words) > HEADING_MAX_WORDS or text[-1] in ".,;:" or not (text[0].isupper() or text[0].isdigit()):
             continue
         if _KEY_VALUE.match(text):
             continue
-        ratio = statistics.median(line.h for line in block.lines) / max(1.0, median_height)
+        ratio = statistics.median(line.h for line in block.lines) / max(MIN_EXTENT, median_height)
         numbered = _NUMBERED_HEADING.match(text) is not None and len(block.lines) == 1
-        alone = (len(block.lines) == 1 and block.gap_before and len(words) <= 8 and following is not None
+        alone = (len(block.lines) == 1 and block.gap_before and len(words) <= LONE_HEADING_MAX_WORDS and following is not None
                  and (following.kind in ("table", "item") or len(following.lines) >= 2))
-        if ratio >= 1.25 or numbered or alone:
+        if ratio >= HEADING_SIZE or numbered or alone:
             block.heading = True
-            if ratio >= 1.4:
+            if ratio >= TITLE_SIZE:
                 block.heading_level = 1
             elif numbered and re.match(r"^\d{1,2}\.\d", text):
                 block.heading_level = 3
             else:
                 block.heading_level = 2
+
+
+_LEADING_BULLET = re.compile(r"^[" + re.escape(_BULLET_GLYPHS) + r"](?:\s+|$)")
+_CUT_AT_END = re.compile(r"[^\W\d_][-‐\u00ad]$")
+
+
+def _drop_speck_bullets(page, lines, right_edge):
+    """Lines without the specks read as a bullet at the start of a line
+    that goes on from the line above (« Plusieurs instal- » / « • lations
+    arrivent… »): a bullet followed by a lower-case letter, after a line
+    that ends with a word cut at the line end, or after a full line of
+    text (no marker, no final sign, the next word would not have fitted)
+    when the next line is no item either (a list has several).  A bullet
+    alone in its box is removed with its box (``page.dropped``)."""
+    result = lines[:1]
+    for k, line in enumerate(lines[1:], 1):
+        previous, first = result[-1], line.items[0]
+        last = k + 1 == len(lines) or MARKER.match(lines[k + 1].text) is None
+        found = _LEADING_BULLET.match(first.text)
+        if found and (found.end() < len(first.text) or len(line.items) > 1):
+            if found.end() < len(first.text):  # « • lations »: the box without its bullet
+                kept = Item(first.text[found.end():], first.score, first.x1, first.y1, first.x2, first.y2, first.ink)
+                stripped = Line([kept] + line.items[1:])
+            else:  # « • » alone in its box
+                kept, stripped = None, Line(line.items[1:])
+            goes_on = stripped.text[:1].islower() and (
+                _CUT_AT_END.search(previous.text) is not None
+                or (last and MARKER.match(previous.text) is None and previous.text.rstrip()[-1:].isalpha()
+                    and not _first_word_fits(previous, stripped, right_edge)))
+            if goes_on:
+                at = page.items.index(first)
+                page.items[at:at + 1] = [kept] if kept else []
+                page.dropped += kept is None
+                line = stripped
+        result.append(line)
+    return result
 
 
 def layout_page(page, known=None):
@@ -1071,8 +1264,8 @@ def layout_page(page, known=None):
     parts = regions(items, text_width, median_height)
     region_lines = [(key, group_lines(part)) for key, part in parts]
     pitches = [b.cy - a.cy for _, lines in region_lines for a, b in zip(lines, lines[1:])
-               if 0 < b.cy - a.cy < 2.2 * max(a.h, b.h)]
-    pitch = statistics.median(pitches) if pitches else 1.25 * median_height
+               if 0 < b.cy - a.cy < PITCH_MAX_LINES * max(a.h, b.h)]
+    pitch = statistics.median(pitches) if pitches else DEFAULT_PITCH * median_height
     edges = {}
     for key, lines in region_lines:
         for line in lines:
@@ -1081,6 +1274,7 @@ def layout_page(page, known=None):
     blocks = []
     for key, lines in region_lines:
         left, right = edges[key]
+        lines = _drop_speck_bullets(page, lines, right)
         blocks.extend(split_blocks(lines, pitch, left, right, text_left, text_width, median_height))
     page.blocks = blocks
     page.pitch = pitch
@@ -1096,7 +1290,7 @@ def finish_blocks(page, known=None):
             block.text = "\n".join("\t".join(row) for row in block.rows)
         else:
             block.text = _join_lines(block.lines, known)
-    _mark_headings(page.blocks, getattr(page, "median_height", 1.0))
+    _mark_headings(page.blocks, getattr(page, "median_height", MIN_EXTENT))
 
 
 # ---------------------------------------------------------------------------
@@ -1106,38 +1300,71 @@ def finish_blocks(page, known=None):
 
 _WORD_TOKEN = re.compile(r"[^\s]+")
 _LETTERS_ONLY = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
+_MIXED_TOKEN = re.compile(r"[^\W\d_]\d|\d[^\W\d_]")
+# A number that a line of the page would hold: a year, a postal code, a
+# date, an amount with its thousands separator (« 3960 », « 2023 », « 14.03.2026 »).
+_PLAUSIBLE_NUMBER = re.compile(r"(?<![\w.,'’/-])(?:\d{4}|\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,3}(?:['’ ]\d{3})+)"
+                               r"(?![\w'’/-]|[.,]\d)")
+
+
+def _page_ink(page):
+    """Ink of the text of the page: the median ink of its well-read boxes,
+    or None when the boxes carry no ink measure."""
+    inks = [item.ink for item in page.items if item.ink is not None and item.score >= WELL_READ_SCORE]
+    return statistics.median(inks) if inks else None
+
+
+def _garbled_cause(item, words, page_ink):
+    """Why the box may not be text of the page, or None (it stays):
+
+    - "verso": its ink is pale (below LIGHT_INK × the ink of the page): the
+      back of the sheet seen through the paper;
+    - "illisible": without an ink measure, only a box that is plainly no
+      text: GARBLED_MIN_WORDS words at least, GARBLED_MIXED_SHARE of them
+      mixing letters and digits (« a505 1uo9 e9tmo19.2 »), no number the
+      page could hold (a postal code, a year, a date).
+    A line in German, an address or a list of names has no such mixture.
+    """
+    if item.ink is not None and page_ink:
+        return "verso" if item.ink < LIGHT_INK * page_ink else None
+    if len(words) < GARBLED_MIN_WORDS or _PLAUSIBLE_NUMBER.search(item.text):
+        return None
+    mixed = sum(1 for w in words if _MIXED_TOKEN.search(w))
+    return "illisible" if mixed >= GARBLED_MIXED_SHARE * len(words) else None
 
 
 def drop_garbled_boxes(pages, known_words):
-    """Remove the boxes that are not text (in place): read with a low score
-    (below GARBLED_SCORE), of two words or more, and made of words unknown
-    to the dictionaries (a word with a digit inside, « 5b », is unknown):
-    known words make less than GARBLED_KNOWN_SHARE of their letters; numbers
-    alone do not count.  Such boxes are the text of the back of the sheet
-    seen through the paper, read in mirror (« 29nnoz19q 29b 39vs »), or
-    stains read as letters; a line of real text, even badly read, keeps
-    known words (« La variante b) a retenue lorsde la séance »), and a
-    single word stays (a name read with difficulty).  The removed texts are
-    kept in ``page.garbled``.  Needs the dictionaries."""
+    """Remove the boxes that are not text of the page (in place).
+
+    A candidate is read below GARBLED_SCORE, has a cause (_garbled_cause:
+    pale ink, or plainly no text), and its words known to the dictionaries
+    make less than GARBLED_KNOWN_SHARE of its letters (a word with a digit
+    inside, « 5b », is unknown; numbers alone do not count).  Such boxes are
+    the back of the sheet seen through thin paper, read in mirror
+    (« 29nnoz19q 29b 39vs »), or specks read as signs.  A line of the page
+    in ordinary ink always stays, even badly read: dropped, it would lose
+    the letters read right.  The removed boxes are kept in ``page.garbled``
+    as ``(text, cause)``.  Needs the dictionaries."""
     candidates = []
     for page in pages:
+        page_ink = _page_ink(page)
         for item in page.items:
             if item.score >= GARBLED_SCORE:
                 continue
             tokens = [t.strip(".,;:!?()[]«»\"'’") for t in _WORD_TOKEN.findall(item.text)]
             words = [t for t in tokens if any(c.isalpha() for c in t)]
-            if len(words) < 2:
-                continue
-            candidates.append((page, item, words))
+            cause = _garbled_cause(item, words, page_ink) if words else None
+            if cause:
+                candidates.append((page, item, words, cause))
     if not candidates:
         return
-    asked = sorted({w for _, _, words in candidates for w in words if _LETTERS_ONLY.fullmatch(w)})
+    asked = sorted({w for _, _, words, _ in candidates for w in words if _LETTERS_ONLY.fullmatch(w)})
     known = set(known_words(asked) or ()) if asked else set()
-    for page, item, words in candidates:  # share of the letters, two-letter words being often known by chance
+    for page, item, words, cause in candidates:  # share of the letters, two-letter words being often known by chance
         share = sum(len(w) for w in words if w in known) / sum(len(w) for w in words)
         if share < GARBLED_KNOWN_SHARE:
             page.items.remove(item)
-            page.garbled.append(item.text)
+            page.garbled.append((item.text, cause))
 
 
 def analyse_document(raw_pages, known_words=None):
@@ -1221,12 +1448,12 @@ def lost_number_areas(pages):
         width = first.char_width
         top = before.lines[0].y2 if p1 == page_index else min(i.y1 for i in page.items)
         bottom = first.y1
-        if bottom - top < 0.8 * first.h:
+        if bottom - top < NUMBER_AREA_MIN_HEIGHT * first.h:
             continue
-        x1, x2 = min(lefts) - 3 * width, min(lefts) + 5 * width
-        y1, y2 = top - 0.2 * first.h, bottom + 0.2 * first.h
+        x1, x2 = min(lefts) - NUMBER_AREA_LEFT_CHARS * width, min(lefts) + NUMBER_AREA_RIGHT_CHARS * width
+        y1, y2 = top - NUMBER_AREA_MARGIN * first.h, bottom + NUMBER_AREA_MARGIN * first.h
         corners = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
-        if abs(page.skew) >= 0.1:
+        if abs(page.skew) >= MIN_SKEW_DEGREES:
             corners = _rotate(corners, -page.skew, (page.width / 2, page.height / 2))
         xs, ys = [c[0] for c in corners], [c[1] for c in corners]
         box = (max(0, int(min(xs))), max(0, int(min(ys))),
@@ -1256,9 +1483,9 @@ def french_spacing(texts):
     """
     whole = "\n".join(texts)
     spaced, tight = len(_SPACED_PUNCT.findall(whole)), len(_TIGHT_PUNCT.findall(whole))
-    fix_punct = spaced >= 3 and spaced >= 2 * tight
+    fix_punct = spaced >= FRENCH_SPACING_MIN and spaced >= FRENCH_SPACING_RATIO * tight
     spaced_pc, tight_pc = len(_SPACED_PERCENT.findall(whole)), len(_TIGHT_PERCENT.findall(whole))
-    fix_percent = spaced_pc >= 2 and spaced_pc >= 2 * tight_pc
+    fix_percent = spaced_pc >= FRENCH_PERCENT_MIN and spaced_pc >= FRENCH_SPACING_RATIO * tight_pc
     result = []
     for text in texts:
         if fix_punct:
