@@ -1,73 +1,58 @@
 # Historique des versions — OCR
 
+## 1.1.0 — 22 décembre 2026
+
+Texte bien plus fidèle sur les scans de mauvaise qualité, plusieurs documents à la fois, correction LLM facultative.
+
+- **Texte nettement plus juste.** Sur un banc de pages numérisées de qualité variable (voir `bench/README.md`), la part de caractères faux passe de 9,5 % à 0,01 % sur les pages propres, de 9,6 % à 0,09 % sur les pages moyennes et de 39,6 % à 0,80 % sur les pages très abîmées. Les mots sortent dans l'ordre du document (100 % contre 93 %).
+- **Pages de travers ou à l'envers.** Une page posée de travers est redressée par le calcul et lue dans l'ordre (vérifié jusqu'à 4°) ; une page numérisée à l'envers ou de côté est détectée et lue normalement, au lieu de donner du charabia.
+- **Mise en page reconnue.** Deux colonnes sont lues l'une après l'autre ; titres, paragraphes, éléments de liste, lignes « Date : … », blocs d'adresse et tableaux restent sur des lignes séparées (cellules séparées par une tabulation). Les mots coupés en fin de ligne sont recollés (« collabo- rateurs » → « collaborateurs ») en gardant les vrais traits d'union (« porte-parole », « Jean-Pierre »).
+- **En-têtes et pieds de page retirés.** Numéros de page sous toutes leurs formes (« 3 », « - 3 - », « Page 3 sur 12 », « 3/12 »), références de classification et en-têtes répétés de page en page n'apparaissent plus dans le texte.
+- **Accents mal lus corrigés sans LLM.** Un mot inconnu des dictionnaires qui, à un accent près, correspond à un seul mot connu est corrigé (« survéillance » → « surveillance », « lièu » → « lieu ») ; un nom n'est jamais changé en un autre. Sur le banc, toutes les corrections faites sont justes.
+- **Taches et bruit du scan écartés.** Les signes que le moteur lit avec peu d'assurance, ou qui ne peuvent pas appartenir à un texte français, ne sont plus insérés dans le texte. Une page de lecture douteuse est signalée.
+- **Limites de pages visibles.** Une ligne « === Page 2/5 === » marque le début de chaque page d'un document de plusieurs pages (désactivable).
+- **Sortie Markdown facultative** (`.md`) : titres `#`, listes, tableaux.
+- **Plus rapide.** OCRmyPDF n'est plus utilisé (aucun gain mesuré), la détection du texte travaille sur une image réduite, sans perte, et les pages sont préparées sans compression : sur la machine de test, une page prend environ 45 s (plus une vingtaine de secondes de chargement par document), contre environ 80 s pour la seule reconnaissance auparavant, OCRmyPDF en plus.
+- **PDF numériques et protégés.** Le texte déjà présent dans un PDF créé par un logiciel est repris tel quel, instantanément. Un PDF protégé par un mot de passe d'ouverture le demande ; un PDF seulement protégé contre la modification est lu sans rien demander.
+- **Images acceptées** : PNG, JPEG, TIFF, BMP, WebP (une page par image).
+- **Plusieurs documents à la fois.** On ajoute des fichiers (ou un dossier) par le bouton *Ajouter…* ou en les glissant sur la fenêtre ; ils sont convertis l'un après l'autre, avec l'état de chacun. Le dossier de sortie se choisit (à côté de chaque document par défaut) ; si le dossier d'un document n'est pas modifiable, un autre dossier est proposé.
+- **Correction LLM facultative et ciblée.** Elle n'est plus choisie par défaut : les mesures montrent qu'elle ne pourrait gagner, au mieux, que 0,1 point sur les pages les plus abîmées, pour un coût élevé. Quand on la choisit, seuls les mots inconnus des dictionnaires sont soumis au modèle, avec leur contexte. Le menu des modèles indique ceux qui sont peu adaptés (code, images, très petits).
+- **Confort.** Notification de bureau à la fin d'une longue conversion, boutons et boîtes de dialogue en français quelle que soit la langue du système, raccourcis clavier (Alt + lettre soulignée), « Ouvrir le texte » disponible dès que le texte du document existe.
+- **Ligne de commande** : progression lisible dans un terminal, plusieurs fichiers par appel, `--output-dir`, `--markdown`, `--page-marker`, `--text-layer`, `--password`.
+- Le lanceur du menu se propose dans « Ouvrir avec » pour les PDF et les images ; `install.sh` signale l'absence d'`enchant-2` ou des dictionnaires.
+
 ## 1.0.6 — 19 décembre 2026
 
-Protection des noms de personnes : tous les cas avec titre, suite au septième audit.
-
-- Depuis le mot visé, l'outil remonte les prénoms, les autres noms, les particules (de, du, von, van…) et les liaisons de liste (« et », virgule) jusqu'à trouver un titre ou une initiale. Sont désormais protégés : « selon madame Piguet » (titre en minuscules), « M. de Piguet », « MM. Galland et Piguet », « J. Piguet », « J.-M. Piguet », « Mme von Piguet ». Un mot ordinaire ou une fin de phrase arrête la remontée : « le Comité de Direction et Lcs chefs » reste corrigé en « Les ».
-- Les titres abrégés doivent être écrits exactement ainsi : « MS » (Microsoft) n'est plus confondu avec « Ms ».
-- Le test des cas réels compte 111 propositions (49 bonnes réparations, 62 modifications à refuser).
+- Les noms de personnes introduits par un titre ou une initiale ne sont jamais modifiés par la correction LLM, dans toutes les formes : « selon madame Piguet », « M. de Piguet », « MM. Galland et Piguet », « J. Piguet ».
 
 ## 1.0.5 — 19 décembre 2026
 
-Protection des noms de personnes complétée, suite au sixième audit.
-
-- Un nom introduit par un titre n'est jamais modifié, dans tous les cas suivants : titre collé au nom (« M.Piguet »), titre en toutes lettres (Monsieur, Madame, Mademoiselle, Maître, Docteur, Professeur), nom de famille après des prénoms (« Mme Anne Piguet », « Dr Jean-Marc Piguet »). En 1.0.4, ces cas pouvaient encore être modifiés lorsqu'un mot ressemblant figurait ailleurs dans la page.
-- Un titre doit commencer par une majuscule : « me » ou « m » (mètres) ne protègent plus le mot suivant par erreur.
-- Les marqueurs de liste en majuscules (« A) », « II) ») comptent comme débuts d'élément.
-- Le test des cas réels compte 100 propositions (47 bonnes réparations, 53 modifications à refuser).
+- Même protection pour un titre collé au nom (« M.Piguet »), écrit en toutes lettres (« Monsieur », « Docteur ») ou suivi de prénoms (« Mme Anne Piguet »).
 
 ## 1.0.4 — 19 décembre 2026
 
-Noms de personnes, suite au cinquième audit.
-
-- Un mot placé juste après un titre (M., Mme, Mlle, Dr, Pr, Prof., Me) n'est plus jamais modifié. En 1.0.3, les exceptions permettaient encore « M. Piguet » → « M. Piquet » (quand « Piquet » figurait ailleurs dans la page) ou « M. Daus » → « M. Dans ».
-- L'exception « mot grammatical » est restreinte aux mots français, avec une seule lettre remplacée et la longueur conservée (« Lcs » → « Les ») : des noms courts comme « Auer » ou « Ott » ne peuvent plus devenir « Aux » ou « Ou ».
-- « (SA) » ou « (CH) » ne sont plus pris pour des marqueurs de liste comme « a) » ou « 1) ».
-- Le test des cas réels compte 89 propositions (43 bonnes réparations, 46 modifications à refuser).
+- Un nom placé juste après un titre (M., Mme, Dr…) n'est plus jamais modifié par la correction LLM ; les noms courts (« Auer », « Ott ») ne sont plus pris pour des fautes de petits mots.
 
 ## 1.0.3 — 19 décembre 2026
 
-Noms propres, mots composés et casse, suite au quatrième audit.
-
-- La protection des noms propres (1.0.2) bloquait aussi la correction de mots ordinaires avec majuscule. Sur le document de test, 44 mots sur 101 étaient concernés : valeurs après « : », premier mot d'une phrase collée à son titre, éléments de liste. Comptent désormais comme débuts de phrase : la suite de « : », d'une puce, de « a) », d'un guillemet ou d'un nombre (« niveau 1b Les »). Un mot avec majuscule hors début de phrase peut être corrigé vers un mot grammatical (« Lcs » → « Les », « Chaquc » → « Chaque »), ou si le mot corrigé figure déjà ailleurs dans la page alors que le mot fautif n'y apparaît qu'une fois (« Cornité » → « Comité »). « M. Piguet », « Mme Galland » et « Prof. Galland » restent protégés contre les corrections ordinaires. Les deux exceptions pouvaient toutefois encore s'appliquer juste après un titre : c'est corrigé en 1.0.4.
-- Mots composés coupés en fin de ligne : « week- end » devient « week-end », jamais « weekend », car les dictionnaires connaissent la forme à trait d'union.
-- La casse d'une lettre conservée ne change plus : aucune majuscule ajoutée (« donnces » → « DONNÉES » refusé), et la première lettre d'un mot garde sa casse. Une majuscule parasite à l'intérieur d'un mot peut toujours redevenir minuscule (« dIrective » → « directive »).
-- Le test des cas réels compte 82 propositions (43 bonnes réparations, 39 modifications à refuser).
+- La correction LLM répare de nouveau les mots ordinaires écrits avec une majuscule (début de phrase, après « : », éléments de liste), sans toucher aux noms propres.
+- « week- end » devient « week-end », jamais « weekend » ; la casse des lettres n'est plus modifiée.
 
 ## 1.0.2 — 19 décembre 2026
 
-Corrections LLM : mots coupés en fin de ligne et noms propres, suite au troisième audit.
-
-- Les mots coupés par un trait d'union en fin de ligne (« obli- gatoire », « collabo- rateurs ») peuvent de nouveau être recollés, ce que la 1.0.1 refusait. Les lettres doivent rester identiques et le mot recollé doit exister : un vrai mot composé coupé en fin de ligne (« porte- parole ») est conservé.
-- Les noms propres sont protégés : un mot avec majuscule qui ne commence ni une phrase ni une ligne n'est jamais modifié (« M. Piguet » ne devient plus « M. Piquet », ni « Mme Galland » « Mme Galant »). Une majuscule après un numéro de titre (« 1.1Fondamcntaux ») compte comme un début de phrase.
-- Les apostrophes ne changent plus de style (’ et ' restent tels quels).
-- Réparations désormais acceptées : une espace manquante après un mot d'une lettre (« à10 jours »), un double « rn » lu pour « m » (« cornrnunication »), une espace manquante combinée à une faute (« 1.1Fondamcntaux » → « 1.1 Fondamentaux »).
-- Nouveau test : 65 propositions réelles (34 bonnes réparations, 31 modifications à refuser), jugées avec les réponses des vrais dictionnaires.
+- Les mots coupés en fin de ligne (« obli- gatoire ») peuvent être recollés par la correction LLM ; les noms propres et le style des apostrophes sont préservés.
 
 ## 1.0.1 — 18 décembre 2026
 
-Corrections LLM encore plus sûres, suite au deuxième audit.
-
-- Une proposition doit commencer et finir sur des mots entiers : un morceau de mot correct ne peut plus être « corrigé » (« nformation » → « formation » aurait donné « l'iformation »).
-- La ponctuation d'une correction reste identique : « l'intclligence » → « l'intelligence. » ou la suppression d'une virgule sont refusées. Seuls des caractères parasites comme `|` peuvent disparaître (« intelli|gence »).
-- Aucun mot ne peut être glissé ou retiré dans une correction : « proprcs » → « pas propres », « collaborateurlui » → « collaborateur » sont refusés. Une correction change au plus 2 lettres (une de plus par tranche de 8), dont une seule ajoutée ou retirée. Des mots collés ou coupés ne peuvent que changer des lettres. Les corrections courtes et justes, comme « el » → « et », sont désormais acceptées.
-- L'espacement autour d'une correction est conservé. Aucune espace n'est insérée dans un identifiant (« ISO27001 », « IPv6 ») ni devant un suffixe d'écriture inclusive (« collaborateur(s) »).
-- Une annulation qui arrive pendant l'écriture du fichier texte n'efface plus le résultat affiché : le fichier écrit est signalé comme tel.
-- Si le traitement s'arrête de lui-même (plantage, mémoire épuisée), ses fichiers intermédiaires sont conservés pour diagnostic, comme pour tout échec.
+- Corrections LLM plus prudentes : elles ne changent jamais un morceau de mot, la ponctuation, l'espacement, ni le nombre de mots.
+- Un résultat écrit au moment d'une annulation n'est plus annoncé comme perdu ; après un plantage, les fichiers intermédiaires sont gardés pour diagnostic.
 
 ## 1.0.0 — 18 décembre 2026
 
 Première version de l'application, qui remplace le script `ocr_script.sh` (OCR LOCAL V5).
 
-- Interface GTK : choix du PDF, choix du modèle LLM local (liste lue dans Ollama, ou « Aucun »), lancement, annulation, barre de progression, temps écoulé et fenêtre d'état détaillant chaque étape et chaque correction appliquée.
-- Le texte est écrit à côté du PDF, sous le même nom avec l'extension `.txt` ; un fichier existant n'est remplacé qu'après confirmation. L'écriture est atomique : un traitement interrompu ne laisse jamais de fichier texte partiel.
-- Traitement identique au script V5 : OCRmyPDF (redressement, nettoyage), rendu 300 DPI, PaddleOCR (source de vérité), suppression des pieds de page de classification et des numéros de page, corrections OCR ponctuelles par le LLM.
-- Plus rapide : OCRmyPDF ne fait plus la reconnaissance de texte de Tesseract, dont la couche texte n'était pas utilisée (Tesseract ne sert plus qu'à mesurer l'inclinaison). Les images transmises à PaddleOCR sont identiques au pixel près et le prétraitement prend deux fois moins de temps.
-- Corrections LLM plus fiables : réponse contrainte par un schéma JSON (10 corrections au plus, 100 caractères par champ), mode « réflexion » désactivé, taille de contexte calculée d'après la plus longue page (la valeur par défaut d'Ollama pouvait tronquer le texte envoyé au modèle).
-- Corrections LLM vérifiées mot à mot. Seuls des mots inconnus des dictionnaires français et anglais (erreurs OCR manifestes : « intclligence », « altérerles ») peuvent être modifiés, et uniquement par des mots connus d'orthographe proche. Rien ne peut être seulement ajouté ou supprimé, les sigles et les mots en capitales sont protégés, les nombres et l'espacement sont conservés. Sur le document de test, `gemma3:4b` proposait des traductions (« Compliance » → « de Conformité »), des accords erronés (« Chaque collaborateurs ») et des ajouts de ponctuation : tous sont écartés. Le motif de chaque refus figure dans le journal technique.
-- Une page blanche ne fait plus échouer tout le document : elle est signalée et ignorée. Si Ollama ou le modèle échoue (y compris par une réponse tronquée), les pages restantes sont conservées telles que reconnues par PaddleOCR, avec un avertissement.
-- Annulation immédiate à toute étape, même pendant la reconnaissance d'une page par PaddleOCR. Les fichiers intermédiaires, y compris les fichiers temporaires d'OCRmyPDF, sont alors supprimés.
-- Les modèles « cloud » d'Ollama ne sont pas proposés : le texte des documents ne quitte pas l'ordinateur.
-- Onglet Versions : historique des versions et mise à jour depuis GitHub (fast-forward uniquement, après affichage des changements et confirmation), puis redémarrage proposé.
-- Lanceur « OCR » dans le menu Bureautique de Linux Mint (`install.sh`).
+- Interface : choix du PDF et du modèle LLM local (ou « Aucun »), lancement, annulation immédiate, progression, temps écoulé, journal de chaque étape.
+- Le texte est écrit à côté du PDF (`.txt`) ; un fichier existant n'est remplacé qu'après confirmation, et un traitement interrompu ne laisse jamais de fichier partiel.
+- Corrections LLM vérifiées mot à mot : seuls des mots inconnus des dictionnaires peuvent être remplacés, par des mots connus d'orthographe proche ; les nombres, les sigles et la ponctuation sont protégés. Les modèles « cloud » d'Ollama ne sont pas proposés : le texte ne quitte pas l'ordinateur.
+- Une page blanche ou une panne d'Ollama ne fait pas échouer le document.
+- Onglet Versions : historique et mise à jour depuis GitHub ; lanceur dans le menu Bureautique.

@@ -3,3 +3,6 @@ __pycache__/
 .ruff_cache/
 .pytest_cache/
 *.part
+# bench: generated corpus and results (bench/README.md)
+/bench/corpus
+/bench/results

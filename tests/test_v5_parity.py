@@ -1,8 +1,12 @@
-"""The layout and cleaning algorithms must stay identical to ocr_script.sh V5.
+"""What is still shared with ocr_script.sh V5 must stay identical to it.
 
 The Python programs embedded in reference/ocr_script_v5.sh (heredocs) are
 extracted and run on many generated inputs; their output is compared with
-ocr_core.
+ocr_core.  Since 1.1.0 this covers the page cleaning (``clean_page``) and
+the classification footer pattern only: the V5 layout algorithm, which lost
+the reading order of skewed and two-column pages, was replaced by
+ocr_layout, whose quality is checked against the bench truth instead
+(tests/test_quality.py).
 """
 
 import random
@@ -10,7 +14,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import types
 import unittest
 from pathlib import Path
 
@@ -26,16 +29,6 @@ def heredoc_after(marker):
     start = SCRIPT.index(marker)
     body = SCRIPT[SCRIPT.index("<<'PYTHON'\n", start) + len("<<'PYTHON'\n"):]
     return body[:body.index("\nPYTHON\n")] + "\n"
-
-
-def v5_layout_module():
-    """run_paddle.py without the PaddleOCR import and main loop."""
-    code = heredoc_after('PYTHON_SCRIPT="$WORK/run_paddle.py"')
-    code = code.replace("from paddleocr import PaddleOCR\n", "")
-    code = code[:code.index('print("Initialisation de PaddleOCR...", flush=True)')]
-    module = types.ModuleType("v5_layout")
-    exec(compile(code, "run_paddle.py", "exec"), module.__dict__)
-    return module
 
 
 WORDS = ["Directive", "risque", "C2-Standard-C2-02", "12", "3", "l'IA", "Compliance", "C1 Public C1 02",
@@ -56,20 +49,6 @@ def random_page(rng):
 
 
 class V5ParityTest(unittest.TestCase):
-    def test_reconstruct_layout_matches_v5(self):
-        v5 = v5_layout_module()
-        rng = random.Random(1234)
-        for _ in range(400):
-            count = rng.randint(0, 25)
-            texts = [rng.choice(WORDS + ["mot"] * 5) for _ in range(count)]
-            boxes = []
-            for _ in range(count):
-                x1, y1 = rng.uniform(0, 2000), rng.uniform(0, 3000)
-                boxes.append([x1, y1, x1 + rng.uniform(5, 600), y1 + rng.uniform(5, 60)])
-            scores = [rng.random() for _ in range(count)]
-            self.assertEqual(ocr_core.reconstruct_layout(texts, boxes, scores),
-                             v5.reconstruct_layout(texts, boxes, scores))
-
     def test_clean_page_matches_v5(self):
         code = heredoc_after('CLEAN_SCRIPT="$WORK/clean_page.py"')
         rng = random.Random(99)

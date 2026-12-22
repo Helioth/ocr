@@ -104,7 +104,7 @@ class UpdateCheck:
 
 def check(root, fetch_timeout=90):
     """Fetch ``origin`` and compare the current branch with it."""
-    root = Path(root)
+    root = Path(root).resolve()
     if not (root / ".git").exists():
         raise UpdateError(
             f"{root} n'est pas un clone Git : la mise à jour intégrée est impossible. "
@@ -148,7 +148,7 @@ def apply(root, checked, install=True):
 
     Returns the new short commit hash.
     """
-    root = Path(root)
+    root = Path(root).resolve()  # install.sh is run with root as working directory
     if not checked.available:
         raise UpdateError("Aucune mise à jour à installer.")
     dirty = modified_files(root)

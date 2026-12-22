@@ -3,96 +3,128 @@
 Everything here is deterministic and free of I/O so that it can be unit
 tested with the system Python, without PaddleOCR, Ollama or GTK.
 
-The algorithms of ``reconstruct_layout`` and ``clean_page`` are those of the
-original ``ocr_script.sh`` (V5); they are kept byte-for-byte compatible so
-that a document produces the same raw and cleaned text as before.
+The page layout is done by ``ocr_layout``.  ``clean_page`` and the
+classification footer pattern are still those of the original
+``ocr_script.sh`` (V5), byte for byte; the V5 layout algorithm was replaced
+in 1.1.0 (it lost the reading order of skewed or two-column pages).
 """
 
 import difflib
 import json
 import re
-import statistics
 from pathlib import Path
+
+import ocr_layout
 
 MAX_CORRECTIONS = 10
 MAX_FIELD_LENGTH = 100
 
 # ---------------------------------------------------------------------------
-# Layout reconstruction (PaddleOCR boxes -> lines -> paragraphs)
+# Layout (PaddleOCR boxes -> blocks -> text), see ocr_layout
 # ---------------------------------------------------------------------------
 
-
-def _box_geometry(box):
-    x1, y1, x2, y2 = [float(v) for v in box]
-    return {
-        "x1": x1, "y1": y1, "x2": x2, "y2": y2,
-        "cx": (x1 + x2) / 2, "cy": (y1 + y2) / 2,
-        "height": max(1.0, y2 - y1), "width": max(1.0, x2 - x1),
-    }
+PAGE_MARKERS = ("line", "formfeed", "none")
 
 
-def reconstruct_layout(texts, boxes, scores):
-    """Group recognised text boxes into lines, then lines into paragraphs.
+def build_pages(raw_pages, known_words=None, markdown=False, french_spacing=True):
+    """Analysed pages and their texts (plain text or Markdown).
 
-    Boxes whose vertical centres are close (relative to the median box
-    height) form a line, read left to right.  A vertical gap larger than
-    0.75 median heights starts a new paragraph.  Paragraphs are separated by
-    one blank line.  Returns "" when nothing was recognised.
+    ``raw_pages``: PaddleOCR results as given by ``ocr_pipeline.raw_result``
+    (texts, scores, boxes, polygons, image size).  ``known_words(words)``
+    returns the words known to the dictionaries, for the words cut at a line
+    end and the accents (``repair_accents``); None when no dictionary is
+    available.  Returns ``(pages, texts)``; ``page.accent_fixes`` lists the
+    accents corrected on each page.
     """
-    items = []
-    for text, box, score in zip(texts, boxes, scores):
-        text = str(text).strip()
-        if not text:
-            continue
-        geometry = _box_geometry(box)
-        geometry["text"] = text
-        geometry["score"] = float(score)
-        items.append(geometry)
-    if not items:
-        return ""
+    pages = ocr_layout.analyse_document(raw_pages, known_words)
+    texts = [ocr_layout.render_markdown(p) if markdown else ocr_layout.render_text(p) for p in pages]
+    texts = [_SPACE_RUNS.sub(" ", t) for t in texts]
+    if french_spacing:
+        texts = ocr_layout.french_spacing(texts)
+    texts = [t.strip() + "\n" if t.strip() else "" for t in texts]
+    # Accents: only on the pages read by the OCR, not on the exact text of a digital PDF.
+    scanned = [n for n, raw in enumerate(raw_pages) if raw.get("source") != "pdf"]
+    repaired, fixes = repair_accents([texts[n] for n in scanned], known_words)
+    for n, text in zip(scanned, repaired):
+        pages[n].accent_fixes = [(w, r) for w, r in fixes.items() if _whole_word(w).search(texts[n])]
+        texts[n] = text
+    return pages, texts
 
-    items.sort(key=lambda x: (x["cy"], x["x1"]))
-    median_height = statistics.median(x["height"] for x in items)
-    lines = []
-    for item in items:
-        best_line = None
-        best_distance = None
-        tolerance = max(median_height * 0.45, item["height"] * 0.45)
-        for line in lines:
-            line_cy = statistics.mean(x["cy"] for x in line)
-            distance = abs(item["cy"] - line_cy)
-            if distance <= tolerance and (best_distance is None or distance < best_distance):
-                best_line = line
-                best_distance = distance
-        if best_line is None:
-            lines.append([item])
-        else:
-            best_line.append(item)
 
-    for line in lines:
-        line.sort(key=lambda x: x["x1"])
-    lines.sort(key=lambda line: statistics.mean(x["cy"] for x in line))
-    output_lines = [" ".join(item["text"] for item in line).strip() for line in lines]
+_SPACE_RUNS = re.compile(r"(?<=\S) {2,}(?=\S)")
 
-    paragraphs = []
-    current = []
-    for i, line in enumerate(lines):
-        current.append(output_lines[i])
-        if i == len(lines) - 1:
-            paragraphs.append(current)
-            break
-        current_bottom = max(x["y2"] for x in line)
-        next_top = min(x["y1"] for x in lines[i + 1])
-        if next_top - current_bottom > median_height * 0.75:
-            paragraphs.append(current)
-            current = []
+# Accents misread on a degraded scan (« survéillance », « lièu », « Auçune »,
+# « dóssiers »): each letter may be replaced by another accent of the same
+# letter; accents that French never uses stand for their letter.
+_ACCENT_GROUPS = ("aàâä", "eéèêë", "iîï", "oôö", "uùûü", "cç", "yÿ")
+_FOREIGN_ACCENTS = {"á": "a", "ã": "a", "å": "a", "í": "i", "ì": "i", "ó": "o", "ò": "o", "õ": "o",
+                    "ú": "u", "ý": "y"}
+_ACCENT_SWAPS = {letter: group.replace(letter, "") for group in _ACCENT_GROUPS for letter in group}
+_ACCENT_SWAPS.update({letter: next(g for g in _ACCENT_GROUPS if base in g)
+                      for letter, base in _FOREIGN_ACCENTS.items()})
 
-    result = []
-    for paragraph in paragraphs:
-        paragraph = [x.strip() for x in paragraph if x.strip()]
-        if paragraph:
-            result.append(" ".join(paragraph))
-    return "\n\n".join(result)
+
+def _whole_word(word):
+    return re.compile(rf"(?<![\w'’-]){re.escape(word)}(?![\w'’-])")
+
+
+def accent_variants(word):
+    """Forms of ``word`` with one letter changed for another accent of it."""
+    variants = set()
+    for i, letter in enumerate(word):
+        for other in _ACCENT_SWAPS.get(letter.lower(), ""):
+            variants.add(word[:i] + (other.upper() if letter.isupper() else other) + word[i + 1:])
+    return variants
+
+
+def repair_accents(texts, known_words):
+    """Accents misread by the OCR, corrected with the dictionaries alone.
+
+    A word unknown to the dictionaries (selected like the words sent to the
+    LLM: no acronym, no name introduced by a title) is replaced, at all its
+    occurrences, when exactly one form with one accent changed is known:
+    « survéillance » → « surveillance », « n'à » → « n'a », « Auçune » →
+    « Aucune ».  Nothing is done when two forms are possible (« dü »: « du »
+    or « dû »).  A word written with a capital only becomes an ordinary word
+    (known in lower case too), never another name: « Zürich » stays.
+    On the bench: 8 words corrected on the 8 most degraded pages, 88
+    corrections with the other PaddleOCR settings measured, none wrong.
+    Returns ``(texts, {wrong: right})``.
+    """
+    if known_words is None:
+        return texts, {}
+    whole = "\n".join(texts)
+    words = set(words_of(whole))
+    known = known_words(words)
+    if known is None:
+        return texts, {}
+    variants = {word: accent_variants(word) for word in suspicious_words(whole, words - set(known))}
+    asked = set().union(*variants.values()) if variants else set()
+    asked |= {form.lower() for form in asked if form[:1].isupper()}
+    found = (known_words(asked) or set()) if asked else set()
+    fixes = {}
+    for word, forms in variants.items():
+        hits = [f for f in forms if f in found and (not f[:1].isupper() or f.lower() in found)]
+        if len(hits) == 1:
+            fixes[word] = hits[0]
+    if not fixes:
+        return texts, {}
+    pattern = re.compile(r"(?<![\w'’-])(" + "|".join(re.escape(w) for w in sorted(fixes, key=len, reverse=True))
+                         + r")(?![\w'’-])")
+    return [pattern.sub(lambda m: fixes[m.group(1)], text) for text in texts], fixes
+
+
+def reconstruct_layout(texts, boxes, scores, polys=None, width=0, height=0):
+    """Text of one page from its PaddleOCR boxes (compatibility helper).
+
+    The V5 algorithm (grouping by height over the whole page width, a single
+    paragraph rule) is replaced by ``ocr_layout``: skew, columns, lists,
+    tables, running headers and footers.  Without dictionaries, a word cut
+    at a line end is glued back.
+    """
+    raw = {"texts": texts, "boxes": boxes, "scores": scores, "polys": polys, "width": width, "height": height}
+    _pages, page_texts = build_pages([raw])
+    return page_texts[0].rstrip("\n")
 
 
 # ---------------------------------------------------------------------------
@@ -200,51 +232,94 @@ CORRECTIONS_SCHEMA = {
 
 PROMPT_HEADER = """\
 Tu es un correcteur OCR extrêmement conservateur.
-Tu analyses un document professionnel de Risk & Compliance.
-Le texte peut contenir du français, de l'anglais ou d'autres langues.
-Identifie la langue à partir du contexte local.
+Le texte ci-dessous provient de la reconnaissance optique (OCR) d'un document numérisé.
+Il peut contenir du français, de l'anglais ou d'autres langues.
 Ne traduis jamais et ne reformule jamais le texte.
 
-Le texte fourni est la SOURCE DE VÉRITÉ.
-Identifie uniquement les erreurs OCR manifestes et pratiquement certaines.
+Les mots listés sont inconnus des dictionnaires. Chacun est soit une erreur
+de reconnaissance, soit un mot correct : nom propre, sigle, terme technique,
+mot étranger. Propose une correction uniquement si l'erreur OCR est manifeste
+et la correction pratiquement certaine (lettres confondues, accent faux, mots
+collés). Dans le doute, ne propose rien.
 
 Exemples acceptables :
-"l'lA" → "l'IA"
-"1.1Fondamentaux" → "1.1 Fondamentaux"
 "intclligence" → "intelligence"
+"altérerles" → "altérer les"
+"l'lA" → "l'IA"
 
-N'effectue jamais les opérations suivantes :
-- reformuler ou améliorer le style ;
-- modifier la ponctuation, la typographie ou les espaces
-  pour simplement uniformiser le document ;
-- traduire ou modifier la langue ;
-- modifier des nombres, dates, montants, noms, références,
-  identifiants ou citations réglementaires ;
-- remplacer un mot parce qu'un autre semble plus élégant ;
-- proposer une correction dont "find" et "replace" sont identiques ;
-- répéter une correction ou réutiliser le même "find".
+Ne modifie jamais les noms de personnes ou d'entreprises, les sigles, les
+nombres, les dates, les montants, les références ni la ponctuation.
 
 Réponds UNIQUEMENT avec un objet JSON valide :
 {"corrections": [{"find": "texte exact présent", "replace": "correction locale"}]}
 Si aucune correction n'est nécessaire, réponds exactement : {"corrections": []}
 
 Règles impératives :
-- "find" doit être exactement présent dans le texte et apparaître
-  une seule fois dans le texte d'origine ;
+- "find" est recopié exactement depuis un extrait et contient le mot examiné ;
 - aucune nouvelle ligne dans "find" ou "replace" ;
 - correction locale uniquement, jamais une phrase entière ;
 - maximum 100 caractères dans chaque champ ;
 - maximum 10 corrections au total ;
-- chaque correction doit réparer une erreur OCR manifeste ;
-- ne modifie jamais les chiffres ;
 - ne retourne aucune explication ni Markdown.
-
-Texte à analyser :
 """
 
+# Characters of context around a suspicious word in the excerpts sent to the model.
+EXCERPT_CONTEXT = 70
 
-def build_prompt(text):
-    return PROMPT_HEADER + "\n" + text
+
+def suspicious_words(text, unknown_words):
+    """Words of ``text`` that the model should look at: unknown to the
+    dictionaries, at least two letters, not an acronym or a brand name (two
+    capitals or more: FINMA, SaaS), not a name introduced by a title at each
+    of its occurrences (« M. Rochat »: apply_corrections would refuse any
+    change), in order of appearance, without repeats."""
+    seen, result = set(), []
+    for word in words_of(text):
+        if word in unknown_words and word not in seen and len(word) >= 2 and not _is_protected(word):
+            seen.add(word)
+            if word[0].isupper() and _always_after_title(text, word):
+                continue
+            result.append(word)
+    return result
+
+
+def _always_after_title(text, word):
+    starts = [m.start() for m in re.finditer(rf"(?<![\w'’-]){re.escape(word)}(?![\w'’])", text)]
+    return bool(starts) and all(_after_title(text[:start]) for start in starts)
+
+
+def excerpts_for(text, words, context=EXCERPT_CONTEXT):
+    """Short passages of ``text`` around each occurrence of ``words``
+    (overlapping passages merged, cut at word boundaries, one line each)."""
+    spans = []
+    for word in words:
+        for match in re.finditer(rf"(?<![\w'’-]){re.escape(word)}(?![\w'’-])", text):
+            spans.append((max(0, match.start() - context), min(len(text), match.end() + context)))
+    spans.sort()
+    merged = []
+    for start, end in spans:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    result = []
+    for start, end in merged:
+        while start > 0 and not text[start - 1].isspace():
+            start -= 1
+        while end < len(text) and not text[end].isspace():
+            end += 1
+        result.append(" ".join(text[start:end].split()))
+    return result
+
+
+def build_prompt(text, words=None):
+    """Prompt for one page: the suspicious ``words`` and the excerpts of
+    ``text`` that contain them (the whole text when ``words`` is None)."""
+    if words is None:
+        return PROMPT_HEADER + "\nTexte à analyser :\n" + text
+    listed = ", ".join(f"« {w} »" for w in words)
+    passages = "\n".join(f"{n}. {excerpt}" for n, excerpt in enumerate(excerpts_for(text, words), 1))
+    return f"{PROMPT_HEADER}\nMots à examiner : {listed}\n\nExtraits du document :\n{passages}\n"
 
 
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
@@ -744,7 +819,7 @@ def words_to_check(corrections):
     return sorted(words)
 
 
-def context_size_for(texts, num_predict):
+def context_size_for(prompts, num_predict):
     """Ollama ``num_ctx`` large enough for the longest page prompt.
 
     French text is about 3-4 characters per token; 2.5 is used as a safe
@@ -752,7 +827,7 @@ def context_size_for(texts, num_predict):
     within [4096, 32768].  One value is used for the whole document because
     Ollama reloads the model whenever ``num_ctx`` changes.
     """
-    longest = max((len(build_prompt(t)) for t in texts), default=len(PROMPT_HEADER))
+    longest = max((len(p) for p in prompts), default=len(PROMPT_HEADER))
     needed = int(longest / 2.5) + num_predict + 256
     rounded = -(-needed // 2048) * 2048
     return max(4096, min(32768, rounded))
@@ -763,23 +838,61 @@ def context_size_for(texts, num_predict):
 # ---------------------------------------------------------------------------
 
 
-def join_pages(pages):
-    """Concatenate page texts as the V5 script did, ending with one newline.
+def page_marker(number, total, markdown=False):
+    """Line that announces a page in a document of several pages."""
+    return f"*Page {number}/{total}*" if markdown else f"=== Page {number}/{total} ==="
 
-    Each page text ends with "\\n"; pages are separated by "\\n\\n", i.e. two
-    blank lines.  Empty pages are skipped.
+
+def join_pages(pages, marker="line", markdown=False):
+    """The document: page texts in order, ending with one newline.
+
+    ``marker``: "line" puts a line « === Page 2/5 === » (Markdown:
+    « *Page 2/5* » after a rule) before each page of a document of several
+    pages; "formfeed" separates the pages by a form feed (\\f), as
+    pdftotext does; "none" by two blank lines, as the script V5 did.  Empty
+    pages are kept with their marker so that page numbers stay right.
     """
-    text = "\n\n".join(page for page in pages if page.strip())
+    total = len(pages)
+    texts = [page.strip("\n") for page in pages]
+    if not any(t.strip() for t in texts):
+        return ""
+    if total <= 1 or marker == "none":
+        text = "\n\n\n".join(t for t in texts if t.strip())
+    elif marker == "formfeed":
+        text = "\n\f".join(texts)
+    else:
+        parts = []
+        for number, page in enumerate(texts, 1):
+            head = page_marker(number, total, markdown)
+            if markdown and number > 1:
+                head = "---\n\n" + head
+            parts.append(head + ("\n\n" + page if page.strip() else ""))
+        text = "\n\n".join(parts)
     return text.rstrip() + "\n" if text.strip() else ""
 
 
-def output_path_for(pdf_path):
-    """Same folder and name as the PDF, with the extension ``.txt``.
+def output_path_for(pdf_path, markdown=False, folder=None):
+    """Same folder (or ``folder``) and name as the document, with the
+    extension ``.txt`` (``.md`` for Markdown).
 
-    Only a ``.pdf`` extension is replaced: « Rapport v2.0 final » gives
-    « Rapport v2.0 final.txt », never « Rapport v2.txt ».
+    Only a ``.pdf`` or image extension is replaced: « Rapport v2.0 final »
+    gives « Rapport v2.0 final.txt », never « Rapport v2.txt ».
     """
     path = Path(pdf_path)
-    if path.suffix.lower() == ".pdf":
-        return path.with_suffix(".txt")
-    return path.with_name(path.name + ".txt")
+    extension = ".md" if markdown else ".txt"
+    name = path.stem + extension if path.suffix.lower() in INPUT_SUFFIXES else path.name + extension
+    return (Path(folder) if folder is not None else path.parent) / name
+
+
+INPUT_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
+
+
+def french_number(value, decimals=1):
+    """3.94 -> « 3,9 » (decimal comma)."""
+    return f"{value:.{decimals}f}".replace(".", ",")
+
+
+def plural(count, singular, plural_form=None):
+    """« 1 page », « 2 pages », « 0 page » (French: 0 and 1 are singular)."""
+    word = singular if abs(count) < 2 else (plural_form or singular + "s")
+    return f"{count} {word}"

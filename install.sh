@@ -36,12 +36,38 @@ done
 # Missing processing tools do not prevent the installation of the launcher,
 # but they are reported now rather than at the first conversion.
 warnings=0
-for tool in ocrmypdf unpaper pdfinfo pdftoppm; do
+for tool in pdfinfo pdftoppm pdftotext pdffonts; do
     if ! command -v "$tool" >/dev/null 2>&1; then
-        echo "Attention : $tool est absent (sudo apt install ocrmypdf unpaper poppler-utils)." >&2
+        echo "Attention : $tool est absent (sudo apt install poppler-utils)." >&2
         warnings=1
     fi
 done
+# Dictionaries: words cut at a line end are joined with them, and the
+# optional LLM correction only looks at the words they do not know.
+has_dictionary() {
+    local name
+    for name in "$@"; do
+        if printf 'maison\n' | enchant-2 -l -d "$name" >/dev/null 2>&1; then
+            return 0
+        fi
+    done
+    return 1
+}
+if ! command -v enchant-2 >/dev/null 2>&1; then
+    echo "Attention : enchant-2 est absent : les mots coupés en fin de ligne seront recollés sans" \
+         "dictionnaire et la correction LLM sera impossible (sudo apt install enchant-2 hunspell-fr" \
+         "hunspell-en-us)." >&2
+    warnings=1
+else
+    if ! has_dictionary fr_CH fr_FR fr; then
+        echo "Attention : aucun dictionnaire français pour enchant-2 (sudo apt install hunspell-fr)." >&2
+        warnings=1
+    fi
+    if ! has_dictionary en_US en_GB; then
+        echo "Attention : aucun dictionnaire anglais pour enchant-2 (sudo apt install hunspell-en-us)." >&2
+        warnings=1
+    fi
+fi
 if [[ ! -x "$PADDLE_PYTHON" ]] || ! "$PADDLE_PYTHON" -c 'import paddleocr' >/dev/null 2>&1; then
     echo "Attention : PaddleOCR est introuvable avec $PADDLE_PYTHON (voir README.md)." >&2
     warnings=1
@@ -59,11 +85,12 @@ Version=1.0
 Type=Application
 Name=OCR
 GenericName=Extraction du texte d'un PDF
-Comment=Convertit un PDF numérisé en fichier texte (OCRmyPDF, PaddleOCR, correction par LLM local)
-Exec=$PYTHON "$APP_DIR/ocr_app.py" %f
+Comment=Convertit des PDF numérisés ou des images en fichiers texte (PaddleOCR, correction LLM locale facultative)
+Exec=$PYTHON "$APP_DIR/ocr_app.py" %F
 Icon=$ICON_FILE
 Terminal=false
 Categories=Office;
+MimeType=application/pdf;image/png;image/jpeg;image/tiff;image/bmp;image/webp;
 StartupNotify=true
 StartupWMClass=OCR
 Keywords=OCR;PDF;texte;PaddleOCR;Ollama;LLM;scan;

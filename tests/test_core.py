@@ -268,6 +268,60 @@ class OcrPlausibilityTest(unittest.TestCase):
         self.assertEqual(ocr_core.words_to_check([{"find": "b a"}, {"find": 3}, "x", {"find": "a"}]), ["a", "b"])
 
 
+class RepairAccentsTest(unittest.TestCase):
+    """Words one accent away from exactly one known word."""
+
+    KNOWN = {"la", "le", "lé", "du", "dû", "lieu", "surveillance", "aucune", "dossiers", "n'a", "est",
+             "au", "de", "elle", "comité", "réunion", "à", "pour", "rien", "place", "siège", "il", "et",
+             "dit", "fixé", "Zurich", "Müller"}
+
+    def known(self, words):
+        # Like hunspell: a word written with a capital is known if its lower-case form is.
+        return {w for w in words if w in self.KNOWN or w[:1].lower() + w[1:] in self.KNOWN}
+
+    def repair(self, *texts):
+        return ocr_core.repair_accents(list(texts), self.known)
+
+    def test_accent_errors_are_repaired(self):
+        texts, fixes = self.repair("La survéillance au lièu de réunion.\n", "Auçune place, n'à rien ; dóssiers.\n")
+        self.assertEqual(texts, ["La surveillance au lieu de réunion.\n", "Aucune place, n'a rien ; dossiers.\n"])
+        self.assertEqual(fixes, {"survéillance": "surveillance", "lièu": "lieu", "Auçune": "Aucune",
+                                 "n'à": "n'a", "dóssiers": "dossiers"})
+
+    def test_every_occurrence_and_only_whole_words(self):
+        texts, _ = self.repair("lièu, lièu-dit, lièux et lièu.\n")
+        self.assertEqual(texts, ["lieu, lièu-dit, lièux et lieu.\n"])
+
+    def test_ambiguous_word_is_left(self):
+        # « dü » could be « du » or « dû », « Lè » could be « Le » or « Lé ».
+        self.assertEqual(self.repair("Il est dü. Lè comité.\n")[1], {})
+
+    def test_a_capital_only_becomes_an_ordinary_word(self):
+        # « Zürich » → « Zurich » would turn a correct name into another one.
+        texts, fixes = self.repair("Siège à Zürich. Élle est au Comíté.\n")
+        self.assertEqual(fixes, {"Élle": "Elle", "Comíté": "Comité"})
+        self.assertIn("Zürich", texts[0])
+
+    def test_names_after_a_title_and_acronyms_are_left(self):
+        self.assertEqual(self.repair("Pour M. Mûller, la FÍNMA.\n")[1], {})
+
+    def test_exact_text_of_a_digital_pdf_is_left(self):
+        def page(text, **extra):
+            return {"texts": [text], "scores": [0.99], "boxes": [[300, 1700, 300 + 30 * len(text), 1750]],
+                    "width": 2480, "height": 3508, **extra}
+
+        pages, texts = ocr_core.build_pages([page("Au lièu de la réunion."), page("Le lièu est fixé.", source="pdf")],
+                                            self.known)
+        self.assertEqual(texts, ["Au lieu de la réunion.\n", "Le lièu est fixé.\n"])
+        self.assertEqual([p.accent_fixes for p in pages], [[("lièu", "lieu")], []])
+
+    def test_known_words_and_missing_dictionaries(self):
+        self.assertEqual(self.repair("Le lieu de réunion.\n")[1], {})
+        texts, fixes = ocr_core.repair_accents(["Au lièu.\n"], lambda words: None)
+        self.assertEqual((texts, fixes), (["Au lièu.\n"], {}))
+        self.assertEqual(ocr_core.repair_accents(["Au lièu.\n"], None), (["Au lièu.\n"], {}))
+
+
 class MiscTest(unittest.TestCase):
     def test_schema_matches_limits(self):
         items = ocr_core.CORRECTIONS_SCHEMA["properties"]["corrections"]
@@ -279,19 +333,49 @@ class MiscTest(unittest.TestCase):
         prompt = ocr_core.build_prompt("TEXTE")
         self.assertTrue(prompt.endswith("\nTEXTE"))
         self.assertIn('{"corrections": []}', prompt)
+        self.assertNotIn("Risk", prompt, "the prompt is generic, not tied to one field")
+
+    def test_prompt_targets_the_suspicious_words(self):
+        page = ("Premier paragraphe sans erreur, assez long pour ne pas être envoyé au modèle en entier. "
+                "Puis une phrase avec intclligence au milieu.\n\nUn autre paragraphe tout à fait correct, "
+                "lui aussi assez long pour être laissé de côté par l'extrait. Fin avec pérsonnes.")
+        words = ocr_core.suspicious_words(page, {"intclligence", "pérsonnes", "FINMA", "x"})
+        self.assertEqual(words, ["intclligence", "pérsonnes"])
+        excerpts = ocr_core.excerpts_for(page, words, context=30)
+        self.assertEqual(len(excerpts), 2)
+        self.assertIn("avec intclligence au milieu.", excerpts[0])
+        self.assertNotIn("Premier", excerpts[0])
+        self.assertTrue(excerpts[1].endswith("Fin avec pérsonnes."))
+        prompt = ocr_core.build_prompt(page, words)
+        self.assertIn("Mots à examiner : « intclligence », « pérsonnes »", prompt)
+        self.assertNotIn("Premier paragraphe", prompt)
+        # Acronyms and brand names are never submitted.
+        self.assertEqual(ocr_core.suspicious_words("La FINMA et SaaS", {"FINMA", "SaaS"}), [])
 
     def test_context_size(self):
         self.assertEqual(ocr_core.context_size_for([], 2048), 4096)
         self.assertEqual(ocr_core.context_size_for(["court"], 2048), 4096)
         size = ocr_core.context_size_for(["x" * 9000, "y"], 2048)
         self.assertEqual(size % 2048, 0)
-        self.assertGreaterEqual(size, int(len(ocr_core.build_prompt("x" * 9000)) / 2.5) + 2048)
+        self.assertGreaterEqual(size, int(9000 / 2.5) + 2048)
         self.assertEqual(ocr_core.context_size_for(["x" * 500000], 2048), 32768)
 
     def test_join_pages(self):
-        self.assertEqual(ocr_core.join_pages(["p1\n", "", "p2\n"]), "p1\n\n\np2\n")
+        # Without marker: as the script V5 did.
+        self.assertEqual(ocr_core.join_pages(["p1\n", "", "p2\n"], marker="none"), "p1\n\n\np2\n")
         self.assertEqual(ocr_core.join_pages(["", "\n"]), "")
         self.assertEqual(ocr_core.join_pages(["seule\n\n\n"]), "seule\n")
+        # One marker line per page, empty pages included (numbers stay right).
+        self.assertEqual(ocr_core.join_pages(["p1\n", "", "p3\n"]),
+                         "=== Page 1/3 ===\n\np1\n\n=== Page 2/3 ===\n\n=== Page 3/3 ===\n\np3\n")
+        self.assertEqual(ocr_core.join_pages(["p1\n", "p2\n"], marker="formfeed"), "p1\n\fp2\n")
+        self.assertEqual(ocr_core.join_pages(["p1\n", "p2\n"], markdown=True),
+                         "*Page 1/2*\n\np1\n\n---\n\n*Page 2/2*\n\np2\n")
+
+    def test_plural(self):
+        self.assertEqual([ocr_core.plural(n, "page") for n in (0, 1, 2)], ["0 page", "1 page", "2 pages"])
+        self.assertEqual(ocr_core.plural(3, "correction appliquée", "corrections appliquées"),
+                         "3 corrections appliquées")
 
     def test_output_path(self):
         self.assertEqual(ocr_core.output_path_for("/a/b/Doc final.pdf"), Path("/a/b/Doc final.txt"))
@@ -300,6 +384,9 @@ class MiscTest(unittest.TestCase):
         self.assertEqual(ocr_core.output_path_for("/a/v1.2.pdf"), Path("/a/v1.2.txt"))
         self.assertEqual(ocr_core.output_path_for("/a/Rapport v2.0 final"), Path("/a/Rapport v2.0 final.txt"))
         self.assertEqual(ocr_core.output_path_for("/a/notes.txt"), Path("/a/notes.txt.txt"))
+        self.assertEqual(ocr_core.output_path_for("/a/Scan 3.JPEG"), Path("/a/Scan 3.txt"))
+        self.assertEqual(ocr_core.output_path_for("/a/Doc.pdf", markdown=True), Path("/a/Doc.md"))
+        self.assertEqual(ocr_core.output_path_for("/a/Doc.pdf", folder="/b"), Path("/b/Doc.txt"))
 
 
 if __name__ == "__main__":

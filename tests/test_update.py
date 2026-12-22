@@ -71,6 +71,16 @@ class UpdateTest(unittest.TestCase):
         self.assertTrue(result.remote.startswith(commit))
         self.assertFalse(ocr_update.check(self.installed).available)
 
+    def test_relative_path(self):
+        self.publish()
+        previous = os.getcwd()
+        os.chdir(self.installed.parent)
+        self.addCleanup(os.chdir, previous)
+        result = ocr_update.check("installed")
+        self.assertTrue(result.available)
+        ocr_update.apply("installed", result)
+        self.assertTrue((self.installed / "installed.marker").is_file(), "install.sh must run")
+
     def test_dirty_tracked_file_blocks(self):
         self.publish()
         (self.installed / "ocr_version.py").write_text("modifié\n")

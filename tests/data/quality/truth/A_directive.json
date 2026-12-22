@@ -1,0 +1,52 @@
+{
+ "name": "A_directive",
+ "pages": [
+  [
+   "Directive interne n° 2026-04",
+   "Utilisation des outils numériques et protection des données",
+   "Émetteur : Direction générale, Helvetia Conseil & Audit SA",
+   "Entrée en vigueur : 1er avril 2026",
+   "Référence : DG/2026/04-RGPD",
+   "1. Objet et champ d'application",
+   "La présente directive fixe les règles d'utilisation des outils numériques mis à disposition des collaborateurs de Helvetia Conseil & Audit SA (ci-après « la Société »). Elle s'applique à l'ensemble du personnel, y compris aux stagiaires, aux mandataires externes et aux membres du Conseil d'administration, quel que soit leur lieu de travail.",
+   "Elle complète le règlement du personnel du 12 janvier 2024 ainsi que la politique de sécurité de l'information (version 3.2). En cas de contradiction, les dispositions de la loi fédérale sur la protection des données (nLPD) et du RGPD l'emportent.",
+   "2. Principes généraux",
+   "Chaque collaborateur est responsable de l'usage qu'il fait des moyens informatiques. Il veille en particulier à :",
+   "• protéger ses identifiants et ne jamais les communiquer à un tiers ;",
+   "• verrouiller sa session dès qu'il quitte son poste, même pour quelques minutes ;",
+   "• signaler sans délai tout incident au Service informatique (poste 4410) ;",
+   "• n'installer aucun logiciel qui n'a pas été validé par le responsable de la sécurité.",
+   "L'utilisation privée des outils est tolérée lorsqu'elle reste occasionnelle, raisonnable et sans incidence sur la qualité du travail. Elle ne doit en aucun cas compromettre la sécurité du réseau ni la confidentialité des dossiers des clients.",
+   "3. Messagerie électronique",
+   "3.1 Envoi de documents confidentiels",
+   "Les documents classés « Confidentiel » ou « Strictement confidentiel » ne peuvent être envoyés à l'extérieur que sous forme chiffrée. Le mot de passe est transmis par un autre canal, par exemple par SMS ou par téléphone, et jamais dans le même courriel.",
+   "3.2 Conservation des messages",
+   "Les messages relatifs à un mandat sont archivés dans le dossier du client au plus tard 30 jours après leur réception. La durée de conservation légale est de 10 ans (art. 958f CO)."
+  ],
+  [
+   "4. Télétravail et appareils mobiles",
+   "Le télétravail est autorisé jusqu'à deux jours par semaine, après accord écrit du supérieur hiérarchique. Le collaborateur utilise exclusivement l'ordinateur portable fourni par la Société et se connecte au réseau interne au moyen du VPN.",
+   "Les conditions suivantes doivent être remplies :",
+   "a) le poste de travail se trouve dans un local fermé, à l'abri des regards ;",
+   "b) les documents imprimés sont détruits au moyen d'une déchiqueteuse ;",
+   "c) aucune donnée de client n'est enregistrée sur un support personnel.",
+   "Une indemnité forfaitaire de CHF 45.00 par mois est versée pour les frais d'électricité et de connexion. Elle est réexaminée chaque année par la Direction des ressources humaines.",
+   "5. Responsabilités",
+   "M. Laurent Dufaux, responsable de la sécurité de l'information, veille à l'application de la présente directive. Mme Corinne Wälti-Berset, déléguée à la protection des données, répond aux questions relatives au traitement des données personnelles et tient le registre des activités de traitement.",
+   "Les infractions graves peuvent entraîner un avertissement, voire la résiliation des rapports de travail. Le montant des dommages causés à la Société, estimé à CHF 18'750.00 lors de l'incident du 3 novembre 2025, montre l'importance de ces règles.",
+   "6. Entrée en vigueur",
+   "La présente directive a été approuvée par le Comité de direction le 17 mars 2026. Elle entre en vigueur le 1er avril 2026 et remplace la directive n° 2021-11 du 8 septembre 2021.",
+   "Lausanne, le 18 mars 2026 — Pierre-Alain Rochat, Directeur général"
+  ]
+ ],
+ "footers": [
+  [
+   "C2-Standard-C2-02",
+   "1"
+  ],
+  [
+   "C2-Standard-C2-02",
+   "2"
+  ]
+ ]
+}

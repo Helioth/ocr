@@ -1,0 +1,54 @@
+{
+ "name": "B_proces_verbal",
+ "pages": [
+  [
+   "Procès-verbal de la séance du Comité de direction",
+   "Date : jeudi 12 mars 2026, de 14 h 00 à 16 h 45",
+   "Lieu : salle Léman, avenue de la Gare 21, 1003 Lausanne",
+   "Présents : M. Pierre-Alain Rochat (président), Mme Nathalie Gerber, M. Yves Baumgartner, Mme Sophie Kälin (procès-verbal)",
+   "Excusé : M. Thierry Python",
+   "1. Approbation de l'ordre du jour et du procès-verbal",
+   "L'ordre du jour est approuvé sans modification. Le procès-verbal de la séance du 13 février 2026 est accepté à l'unanimité, sous réserve d'une correction au point 4 : le montant du budget de formation s'élève à CHF 96'000.00 et non à CHF 69'000.00 comme indiqué par erreur.",
+   "2. Résultats financiers du quatrième trimestre",
+   "Mme Gerber présente les résultats du quatrième trimestre 2025. Le chiffre d'affaires atteint CHF 4,82 millions, en hausse de 6,4 % par rapport à l'exercice précédent. Les charges de personnel restent maîtrisées ; la marge opérationnelle s'établit à 11,2 %. Le tableau ci-dessous résume les principaux postes.",
+   "Poste 2024 (CHF) 2025 (CHF) Écart",
+   "Chiffre d'affaires 4'530'000 4'820'000 +6,4 %",
+   "Charges de personnel 2'910'500 3'024'800 +3,9 %",
+   "Loyers et entretien 412'300 405'900 −1,6 %",
+   "Informatique 188'250 231'400 +22,9 %",
+   "Résultat d'exploitation 468'700 539'200 +15,0 %",
+   "M. Baumgartner s'interroge sur la forte hausse des dépenses informatiques. Mme Gerber précise qu'elle résulte du remplacement des serveurs et de la migration vers une solution de sauvegarde externalisée, décidée lors de la séance du 9 octobre 2025.",
+   "3. Projet de réorganisation du service clientèle",
+   "Le président rappelle les objectifs du projet : réduire le délai de réponse aux demandes des clients à 48 heures et regrouper les équipes de Lausanne et de Fribourg sur un seul site. Les membres du Comité relèvent les points suivants :",
+   "– le calendrier initial, qui prévoyait un déménagement en juin, paraît trop ambitieux ;",
+   "– les collaborateurs concernés doivent être informés avant la fin du mois d'avril ;",
+   "– le coût total du projet, estimé à CHF 275'000.00, doit être validé par le Conseil d'administration."
+  ],
+  [
+   "4. Annexe : glossaire des termes utilisés",
+   "Compliance",
+   "Ensemble des processus qui garantissent le respect des lois, des règlements et des directives internes par l'entreprise et par ses collaborateurs. Le porte-parole du service en présente chaque année le rapport au Comité.",
+   "Délégué à la protection des données",
+   "Personne chargée de conseiller l'entreprise sur l'application de la nLPD et du RGPD. Elle tient le registre des activités de traitement et sert d'interlocuteur au Préposé fédéral (PFPDT).",
+   "Plan de continuité",
+   "Document qui décrit les mesures permettant de poursuivre les activités essentielles en cas de sinistre : panne informatique, incendie, pandémie ou absence prolongée de personnes clés. Il est testé au moins une fois par an, en principe un week-end.",
+   "Risque opérationnel",
+   "Risque de pertes résultant de l'inadéquation ou de la défaillance de procédures internes, de personnes ou de systèmes, ou d'événements extérieurs. Il est évalué selon une échelle de 1 (faible) à 5 (critique).",
+   "Sous-traitance",
+   "Délégation à un prestataire externe d'une tâche essentielle. Toute sous-traitance importante doit être annoncée à la FINMA et faire l'objet d'un contrat écrit.",
+   "5. Divers et prochaine séance",
+   "Aucun point divers n'est soulevé. La prochaine séance aura lieu le jeudi 9 avril 2026 à 14 h 00. La séance est levée à 16 h 45.",
+   "Pour le procès-verbal : Sophie Kälin"
+  ]
+ ],
+ "footers": [
+  [
+   "C1 Confidential C1 02",
+   "- 1 -"
+  ],
+  [
+   "C1 Confidential C1 02",
+   "- 2 -"
+  ]
+ ]
+}

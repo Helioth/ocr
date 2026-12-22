@@ -1,0 +1,45 @@
+{
+ "name": "C_note_interne",
+ "pages": [
+  [
+   "NOTE INTERNE",
+   "À : Membres du Comité d'audit",
+   "De : Service de conformité (Mme Isabelle Rey-Mermet)",
+   "Date : 27 janvier 2026",
+   "Objet : Rapport d'activité 2025 du Service de conformité",
+   "1. Synthèse",
+   "En 2025, le Service de conformité a traité 1'284 alertes issues du système de surveillance des transactions, soit 17 % de plus qu'en 2024. Parmi elles, 37 ont donné lieu à une communication au Bureau de communication en matière de blanchiment d'argent (MROS), conformément à l'art. 9 LBA. Aucune sanction n'a été prononcée par l'autorité de surveillance.",
+   "Le Service a par ailleurs conduit 14 contrôles thématiques, dont 3 consacrés aux relations d'affaires avec des personnes politiquement exposées (PPE). Les recommandations formulées ont été mises en œuvre à 86 % au 31 décembre 2025.",
+   "2. Principaux constats",
+   "Les contrôles ont mis en évidence les faiblesses suivantes, classées par ordre de priorité :",
+   "– documentation incomplète de l'origine des fonds pour 12 dossiers de clientèle privée ;",
+   "– délais de traitement des alertes supérieurs à 30 jours dans 8 % des cas ;",
+   "– formation annuelle non suivie par 23 collaborateurs au 30 novembre 2025.",
+   "Ces constats ont été discutés avec les responsables des unités concernées. Un plan d'action, assorti d'échéances précises, a été validé le 15 décembre 2025 par M. Olivier Zbinden, membre de la Direction.",
+   "3. Formation et sensibilisation",
+   "Le programme de formation en ligne a été entièrement renouvelé. Il comprend désormais un module consacré à la lutte contre le blanchiment d'argent, un module sur les sanctions économiques et un module sur la protection des données. Le taux de participation s'élève à 94,6 %, contre 89,1 % l'année précédente."
+  ],
+  [
+   "4. Budget et ressources",
+   "Le budget du Service pour 2026 s'élève à CHF 612'500.00, dont CHF 85'000.00 pour l'acquisition d'un nouvel outil de filtrage des listes de sanctions. L'effectif passe de 6,5 à 7,5 équivalents plein temps (EPT) avec l'engagement d'une analyste au 1er mars 2026.",
+   "5. Priorités pour 2026",
+   "Le Service propose au Comité d'audit de retenir les priorités suivantes pour l'exercice 2026 :",
+   "1) achever la revue des dossiers à risque accru d'ici au 30 juin 2026 ;",
+   "2) automatiser le contrôle des listes de sanctions pour les paiements entrants ;",
+   "3) mettre à jour la directive interne sur les PPE à la suite de la révision de l'OBA-FINMA ;",
+   "4) renforcer la collaboration avec l'audit interne et le Service juridique.",
+   "Le Service reste à la disposition des membres du Comité pour tout complément d'information. Le présent rapport sera présenté lors de la séance du 19 février 2026.",
+   "Isabelle Rey-Mermet, Responsable Compliance"
+  ]
+ ],
+ "footers": [
+  [
+   "C2-Standard-C2-02",
+   "Page 1 sur 2"
+  ],
+  [
+   "C2-Standard-C2-02",
+   "Page 2 sur 2"
+  ]
+ ]
+}

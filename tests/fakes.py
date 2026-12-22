@@ -3,10 +3,19 @@
 import json
 import os
 import stat
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+
+class _QuietServer(ThreadingHTTPServer):
+    """No traceback on the test output when a client closes its connection early."""
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            super().handle_error(request, client_address)
 
 
 class FakeOllama:
@@ -38,11 +47,14 @@ class FakeOllama:
 
             def _send(self, status, payload):
                 body = json.dumps(payload).encode("utf-8")
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # the client gave up (cancelled pipeline): nothing to report
 
             def do_GET(self):
                 if self.path == "/api/tags":
@@ -74,7 +86,7 @@ class FakeOllama:
                 else:
                     self._send(200, {"model": payload.get("model"), "response": answer, "done": True})
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = _QuietServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True  # do not wait for a delayed answer on shutdown
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -94,19 +106,27 @@ def _write_executable(path, content):
 
 
 def make_fake_tools(folder, python):
-    """Fake ocrmypdf/unpaper/pdfinfo/pdftoppm and a fake ``paddleocr`` module.
+    """Fake poppler tools, enchant-2 and a fake ``paddleocr`` module.
 
     Behaviour is driven by environment variables:
-    FAKE_PAGES (page count, default 2), FAKE_OCRMYPDF_SLEEP (seconds),
+    FAKE_PAGES (page count, default 2), FAKE_PDFTOPPM_SLEEP (seconds),
+    FAKE_PDFTOPPM_FAIL (pdftoppm exits with an error: "1" for every page,
+    "2" (or more) for that page only),
+    FAKE_PASSWORD (the PDF needs this opening password),
+    FAKE_OWNER_ONLY=1 (the PDF has an owner password only: it opens without
+    password, and like poppler, refuses any user password given),
+    FAKE_TEXT_LAYER (JSON list: the text of each page in the PDF text layer;
+    FAKE_TEXT_LAYER_OCR=1 makes it an earlier OCR layer, « GlyphLessFont »),
     FAKE_MISSPELLED (JSON list of words unknown to the fake enchant-2),
     FAKE_ENCHANT_MISSING (comma-separated dictionaries reported missing),
-    FAKE_OCRMYPDF_FAIL (exit with an error), FAKE_PAGE_TEXTS (JSON list: the
-    lines recognised on each page; a missing page has no text),
-    FAKE_TMPDIR_RECORD (file where ocrmypdf writes the TMPDIR it received),
-    FAKE_PADDLE_SLEEP (seconds per page in PaddleOCR).
-    Like the real Paddle, the fake PaddleOCR replaces the SIGTERM handler
-    when it is imported and fails if it is called from a thread other than
-    the one that created it.
+    FAKE_PAGE_TEXTS (JSON list: the lines recognised on each page; a missing
+    page has no text), FAKE_PADDLE_SLEEP (seconds per page in PaddleOCR),
+    FAKE_PADDLE_ARGS (file where the PaddleOCR settings are written).
+    The fake PaddleOCR lays the lines out on an A4 page at 300 DPI: one line
+    every 90 px from the top, 20 px per character, except page numbers and
+    classification references (« C2-Standard-C2-02 »), put in the footer.
+    Like the real Paddle, it replaces the SIGTERM handler when it is imported
+    and fails if it is called from a thread other than the one that created it.
     Returns ``(bin_dir, python_path_dir)``.
     """
     folder = Path(folder)
@@ -114,29 +134,53 @@ def make_fake_tools(folder, python):
     module_dir = folder / "modules"
     bin_dir.mkdir(parents=True)
     (module_dir / "paddleocr").mkdir(parents=True)
-    header = f"#!{python}\nimport os, sys, time, shutil\n"
-    _write_executable(bin_dir / "pdfinfo", header + """
-path = sys.argv[-1]
+    header = f"#!{python}\nimport json, os, sys, time, shutil\n"
+    password_check = """
+args = sys.argv[1:]
+password = args[args.index('-upw') + 1] if '-upw' in args else None
+if os.environ.get('FAKE_PASSWORD') and password != os.environ['FAKE_PASSWORD'] \\
+        or os.environ.get('FAKE_OWNER_ONLY') and password is not None:
+    sys.stderr.write('Command Line Error: Incorrect password\\n')
+    sys.exit(1)
+"""
+    _write_executable(bin_dir / "pdfinfo", header + password_check + """
+path = args[-1]
 if open(path, 'rb').read(4) != b'%PDF':
     sys.stderr.write('Syntax Error: Couldn\\'t find trailer dictionary\\n')
     sys.exit(1)
 print('Producer: fake')
 print('Pages:          ' + os.environ.get('FAKE_PAGES', '2'))
 """)
-    _write_executable(bin_dir / "ocrmypdf", header + """
-time.sleep(float(os.environ.get('FAKE_OCRMYPDF_SLEEP', '0')))
-if os.environ.get('FAKE_OCRMYPDF_FAIL'):
-    print('PriorOcrFoundError: fake failure')
-    sys.exit(6)
-temporary = os.environ.get('TMPDIR', '/tmp')
-if os.environ.get('FAKE_TMPDIR_RECORD'):
-    open(os.environ['FAKE_TMPDIR_RECORD'], 'w').write(temporary)
-open(os.path.join(temporary, 'ocrmypdf.io.fake'), 'w').write('page images')
-shutil.copyfile(sys.argv[-2], sys.argv[-1])
+    _write_executable(bin_dir / "pdffonts", header + password_check + """
+print('name                                 type              encoding         emb sub uni object ID')
+print('------------------------------------ ----------------- ---------------- --- --- --- ---------')
+if os.environ.get('FAKE_TEXT_LAYER'):
+    name = 'GlyphLessFont' if os.environ.get('FAKE_TEXT_LAYER_OCR') else 'ABCDEF+LiberationSans'
+    print(name.ljust(37) + 'TrueType          WinAnsi          yes yes no      12  0')
 """)
-    _write_executable(bin_dir / "unpaper", header)
+    _write_executable(bin_dir / "pdftotext", header + password_check + """
+from xml.sax.saxutils import escape
+pages = json.loads(os.environ.get('FAKE_TEXT_LAYER', '[]'))
+pages += [''] * (int(os.environ.get('FAKE_PAGES', '2')) - len(pages))
+if '-bbox-layout' not in args:
+    sys.stdout.write('\\f'.join(pages) + '\\f')
+    sys.exit(0)
+out = ['<html xmlns="http://www.w3.org/1999/xhtml"><body><doc>']
+for page in pages:
+    out.append('<page width="595" height="842"><flow><block>')
+    for k, line in enumerate(l for l in page.split('\\n') if l.strip()):
+        y = 80 + 14 * k
+        out.append(f'<line xMin="70" yMin="{y}" xMax="{70 + 5 * len(line)}" yMax="{y + 10}">')
+        x = 70
+        for word in line.split():
+            out.append(f'<word xMin="{x}" yMin="{y}" xMax="{x + 5 * len(word)}" yMax="{y + 10}">{escape(word)}</word>')
+            x += 5 * len(word) + 5
+        out.append('</line>')
+    out.append('</block></flow></page>')
+out.append('</doc></body></html>')
+print('\\n'.join(out))
+""")
     _write_executable(bin_dir / "enchant-2", header + """
-import json
 dictionary = sys.argv[sys.argv.index('-d') + 1]
 if dictionary in os.environ.get('FAKE_ENCHANT_MISSING', '').split(','):
     sys.stderr.write("Couldn't create a dictionary for " + dictionary + "\\n")
@@ -148,20 +192,32 @@ for word in sys.stdin.read().split():
     if word in unknown or (dictionary.startswith('fr') and word == 'workflow'):
         print(word)
 """)
-    _write_executable(bin_dir / "pdftoppm", header + """
-args = sys.argv[1:]
+    _write_executable(bin_dir / "pdftoppm", header + password_check + """
+time.sleep(float(os.environ.get('FAKE_PDFTOPPM_SLEEP', '0')))
 page = args[args.index('-f') + 1]
-open(args[-1] + '.png', 'w').write('page ' + page)
+if os.environ.get('FAKE_PDFTOPPM_FAIL') in ('1', page):
+    sys.stderr.write('Syntax Error: fake failure\\n')
+    sys.exit(99)
+open(args[-1] + ('.png' if '-png' in args else '.ppm'), 'w').write('page ' + page)
 """)
     (module_dir / "paddleocr" / "__init__.py").write_text("""
 import json, os, re, signal, threading, time
 
 signal.signal(signal.SIGTERM, signal.SIG_DFL)  # like Paddle's C++ handler: dies at once
+FURNITURE = re.compile(r'^(\\d{1,3}|C\\d.*C\\d.*)$')
+
+
+class Shape:
+    shape = (3508, 2480, 3)
+
 
 class PaddleOCR:
     def __init__(self, **kwargs):
         self.texts = json.loads(os.environ.get('FAKE_PAGE_TEXTS', '[]'))
         self.thread = threading.get_ident()
+        if os.environ.get('FAKE_PADDLE_ARGS'):
+            with open(os.environ['FAKE_PADDLE_ARGS'], 'w') as handle:
+                json.dump(kwargs, handle)
 
     def predict(self, path):
         if threading.get_ident() != self.thread:
@@ -169,8 +225,16 @@ class PaddleOCR:
         time.sleep(float(os.environ.get('FAKE_PADDLE_SLEEP', '0')))
         page = int(re.search(r'page-(\\d+)', path).group(1))
         lines = self.texts[page - 1] if page <= len(self.texts) else []
-        boxes = [[10, 100 + 80 * i, 500, 130 + 80 * i] for i in range(len(lines))]
-        return [{'rec_texts': lines, 'rec_boxes': boxes, 'rec_scores': [0.99] * len(lines)}]
+        boxes, body, footer = [], 0, 0
+        for line in lines:
+            if FURNITURE.match(line):
+                y, footer = 3300 + 60 * footer, footer + 1
+            else:
+                y, body = 400 + 90 * body, body + 1
+            boxes.append([300, y, 300 + 20 * len(line), y + 45])
+        polys = [[[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]] for b in boxes]
+        return [{'rec_texts': lines, 'rec_boxes': boxes, 'rec_scores': [0.99] * len(lines), 'rec_polys': polys,
+                 'doc_preprocessor_res': {'angle': 0, 'output_img': Shape()}}]
 """, encoding="utf-8")
     return bin_dir, module_dir
 
