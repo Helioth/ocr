@@ -7,7 +7,7 @@ truth, the verdicts of the dictionaries for the words the layout asks
 about (so that the test does not depend on the dictionaries installed), and
 the page image of the optional real-engine test.
 
-    python3 bench/freeze_quality_data.py --raw RESULTS/final
+    python3 bench/freeze_quality_data.py --raw RESULTS/v111
 
 Run it again after a change of the PaddleOCR settings, with new raw
 results of the same documents; never to make a failing test pass.
@@ -27,7 +27,7 @@ sys.path.insert(0, str(BENCH))
 from score import raw_pages, spell_checker  # noqa: E402
 
 DEFAULT = ["A_directive_fort", "B_proces_verbal_fort", "C_note_interne_fort", "D_lettre_fort",
-           "A_directive_tourne"]
+           "A_directive_tourne", "K_bulletin_fort", "L_reglement_fort", "M_rapport_fort"]
 TARGET = ROOT / "tests" / "data" / "quality"
 ENGINE_PAGE = "B_proces_verbal_fort_p1"
 

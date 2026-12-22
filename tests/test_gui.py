@@ -111,7 +111,8 @@ class GuiTest(unittest.TestCase):
         buffer = window.log_buffer
         return buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), False)
 
-    def argv(self):
+    def runs(self):
+        """The documents sent to the pipeline: its command line and the request (see fake_pipeline)."""
         return [json.loads(line) for line in self.argv_file.read_text().splitlines()]
 
     def states(self, window):
@@ -129,6 +130,8 @@ class GuiTest(unittest.TestCase):
         self.assertIn("conseillé", labels[ocr_app.NO_MODEL_ID])
         self.assertIn("recommandé pour la correction", labels["gemma3:4b"])
         self.assertIn("3,9 milliards", labels["gemma3:4b"])
+        self.assertIn("0,8 milliard de", labels["qwen3:0.6b"])  # singular below 2
+        self.assertIn("0,9 milliard de", labels["glm-ocr:latest"])
         self.assertIn("généraliste", labels["llama3.2:3b"])
         self.assertIn("programmation", labels["qwen2.5-coder:7b"])
         self.assertIn("images", labels["glm-ocr:latest"])
@@ -221,9 +224,11 @@ class GuiTest(unittest.TestCase):
         self.assertNotIn("(s)", log)
         self.assertTrue(window.open_button.get_sensitive())
         self.assertTrue(window.start_button.get_sensitive())
-        self.assertEqual(self.argv(), [[str(self.pdf), "--json", "--output", str(self.output),
-                                        "--page-marker", "line", "--text-layer", "auto",
-                                        "--model", "llama3.2:3b"]])
+        [run] = self.runs()
+        self.assertEqual(run["argv"], ["--serve", "--json", "--page-marker", "line", "--text-layer", "auto",
+                                       "--model", "llama3.2:3b"])
+        self.assertEqual((run["input"], run["output"], run["overwrite"], run["password_given"]),
+                         (str(self.pdf), str(self.output), False, False))
         self.assertEqual(self.messages, [])
         self.assertEqual(self.notifications[0][0], "Conversion terminée")
         self.assertRegex(self.notifications[0][1], r"^1 document converti en 00:0\d\.$")
@@ -232,7 +237,7 @@ class GuiTest(unittest.TestCase):
     def test_no_llm_by_default(self):
         window = self.window(self.pdf)
         self.run_to_end(window)
-        self.assertEqual(self.argv()[0][-1], "--no-llm")
+        self.assertEqual(self.runs()[0]["argv"][-1], "--no-llm")
         self.assertNotIn("correction", self.log_text(window).split("Terminé en")[1])
 
     def test_no_notification_when_the_window_is_in_front(self):
@@ -252,10 +257,10 @@ class GuiTest(unittest.TestCase):
         self.assertTrue(pump(lambda: window.output_folder() == target))
         self.assertIn(str(target / "rapport annuel.md"), window.store[0][ocr_app.COL_TOOLTIP])
         self.run_to_end(window)
-        argv = self.argv()[0]
-        self.assertEqual(argv[argv.index("--output") + 1], str(target / "rapport annuel.md"))
+        run = self.runs()[0]
+        self.assertEqual(run["output"], str(target / "rapport annuel.md"))
         for option in (["--page-marker", "none"], ["--text-layer", "ignore"], ["--markdown"]):
-            self.assertIn(" ".join(option), " ".join(argv))
+            self.assertIn(" ".join(option), " ".join(run["argv"]))
         self.assertTrue((target / "rapport annuel.md").is_file())
         settings = json.loads(ocr_app.SETTINGS_FILE.read_text())
         self.assertEqual((settings["markdown"], settings["page_markers"], settings["use_text_layer"],
@@ -278,7 +283,7 @@ class GuiTest(unittest.TestCase):
         self.assertEqual(self.output.read_text(), "ancien")
         self.answer = True
         self.run_to_end(window)
-        self.assertIn("--overwrite", self.argv()[0])
+        self.assertTrue(self.runs()[0]["overwrite"])
 
     def test_error_is_shown_after_the_buttons_are_updated(self):
         os.environ["FAKE_MODE"] = "error"
@@ -334,7 +339,8 @@ class GuiTest(unittest.TestCase):
         self.assertEqual(self.passwords, [("rapport annuel.pdf", False), ("rapport annuel.pdf", True)])
         self.assertEqual(self.states(window), ["Terminé"])
         self.assertEqual(self.messages, [])
-        self.assertNotIn("s3cret", self.argv_file.read_text())
+        self.assertEqual([run["password_given"] for run in self.runs()], [False, True, True])
+        self.assertNotIn("s3cret", self.argv_file.read_text())  # not on the command line
         self.assertNotIn("s3cret", ocr_app.RUN_LOG.read_text())
 
     def test_password_refused(self):
@@ -360,7 +366,11 @@ class GuiTest(unittest.TestCase):
         self.assertIn("notes.docx", self.log_text(window))
         self.run_to_end(window)
         self.assertEqual(self.states(window), ["Terminé", "Terminé", "Échec"])
-        self.assertEqual([argv[0] for argv in self.argv()], [str(self.pdf), str(second), str(failing)])
+        runs = self.runs()
+        self.assertEqual([run["input"] for run in runs], [str(self.pdf), str(second), str(failing)])
+        # One pipeline process for the whole batch: PaddleOCR is loaded once.
+        self.assertEqual(len({run["pid"] for run in runs}), 1)
+        self.assertEqual(self.log_text(window).count("Initialisation de PaddleOCR"), 1)
         self.assertTrue(self.output.is_file())
         self.assertTrue((self.folder / "lettre.txt").is_file())
         self.assertEqual(window.stage_label.get_text(), "Terminé : 2 sur 3 convertis.")
@@ -379,10 +389,23 @@ class GuiTest(unittest.TestCase):
         window.remove_selected()
         window.add_files([self.folder / "scan.pdf"])
         self.run_to_end(window)
-        self.assertEqual([argv[0] for argv in self.argv()], [str(self.folder / "scan.pdf")])
+        self.assertEqual([run["input"] for run in self.runs()], [str(self.folder / "scan.pdf")])
         window.clear_list()
         self.assertEqual(len(window.store), 0)
         self.assertFalse(window.start_button.get_sensitive())
+
+    def test_six_documents_visible_without_scrolling(self):
+        paths = []
+        for k in range(8):
+            paths.append(self.folder / f"scan {k}.pdf")
+            paths[-1].write_bytes(b"%PDF-1.4")
+        window = self.window(*paths)
+        self.assertTrue(pump(lambda: window.tree.get_visible_rect().height > 0))
+        row = window.tree.get_background_area(Gtk.TreePath(0), window.tree.get_column(0)).height
+        self.assertGreaterEqual(window.tree.get_visible_rect().height // row, 6)
+        # ... and the journal keeps room for six lines.
+        line = window.log_view.create_pango_layout("Ag").get_pixel_size()[1]
+        self.assertGreaterEqual(window.log_view.get_visible_rect().height // line, 6)
 
     def test_a_dropped_folder_adds_its_documents(self):
         (self.folder / "b.jpg").write_bytes(b"\xff\xd8\xff")
@@ -429,7 +452,7 @@ class GuiTest(unittest.TestCase):
         self.assertEqual(self.messages, [])
         self.assertEqual(self.notifications, [])
         self.assertFalse(self.output.exists())
-        self.assertEqual(len(self.argv()), 1)
+        self.assertEqual(len(self.runs()), 1)
 
     def test_close_while_running(self):
         os.environ["FAKE_MODE"] = "slow"

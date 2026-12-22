@@ -12,9 +12,11 @@ recognition score.  This module turns them into readable text:
    lines, measured on the polygons; every box is rotated back by this angle,
    so that a scan tilted by 2 or 3 degrees is read line by line.
 3. **Running headers and footers.**  Lines in the top or bottom band of the
-   page that are a page number (« 3 », « - 3 - », « Page 3 sur 8 », « 3/8 »),
-   a classification reference (« C2-Standard-C2-02 »), a combination of both,
-   or that repeat at the same place on most pages are removed.
+   page that are a page number (« - 3 - », « Page 3 sur 8 », « 3/8 », or
+   « 3 » when the numbers follow the pages), a classification reference
+   (« C2-Standard-C2-02 »), a combination of both, or that repeat at the
+   same place on most pages are removed; a row of figures, a year alone or
+   footnotes that differ by their numbers stay (see remove_furniture).
 4. **Regions and columns** by recursive XY-cut: the page is cut along the
    widest blank band; a vertical cut is made only between two real text
    columns (side by side, each with long lines), so that a table stays row
@@ -50,7 +52,10 @@ BOTTOM_BAND = 0.12          # running footers: bottom 12 % of the page
 PARAGRAPH_PITCH = 1.30      # line pitch above this × median pitch: new paragraph
 TABLE_GAP = 1.2             # blank space between cells: at least this × line height
 COLUMN_MIN_WIDTH = 0.25     # a text column has lines wider than this × text width
+NARROW_COLUMN_MIN_WIDTH = 0.10  # ... or, for a side column whose lines run on as sentences, than this
 FLOATING_INDENT = 0.25      # blocks indented more than this × text width (addresses, dates)
+CONTINUATION_ROOM = 2.0     # a sentence that goes on is cut only if the next word fitted this many times
+LOCAL_MARGIN_LINES = 6      # lines before and after a line that give its left margin
 
 # Page orientation and reliability
 LOW_PAGE_SCORE = 0.85       # mean recognition score below: the page is reported
@@ -117,16 +122,37 @@ class Item:
         return f"Item({self.text!r}, {self.x1:.0f},{self.y1:.0f},{self.x2:.0f},{self.y2:.0f})"
 
 
+_DOUBLED_DOT = re.compile(r"^(\d{1,3})\.\.(?=\s|$)")
+# A French article, « à » / « de » and their contractions, or « et », is
+# always followed by a word: a full stop just after one is a speck.  Not in
+# an address (« jean.de.la », « de.wikipedia.org », a mail) nor after a
+# hyphen (« Prenez-les. ») or an apostrophe.
+_SPECK_AFTER_WORD = re.compile(r"(?<![\w'’.\-@/])(à|au|aux|de|des|du|la|le|les|et)\.(?!\.)(\s*)(?=(\S*))")
+_ADDRESS = re.compile(r"[@/]|\.[a-z]{2,}")
+
+
+def _drop_speck_dot(match):
+    word, space, following = match.groups()
+    if not space and following and _ADDRESS.search(following):
+        return match.group(0)
+    return word + (space or (" " if following else ""))
+
+
 def clean_box_text(text):
     """Text of a box without impossible characters and with single spaces.
 
     Full-width signs become ASCII; « 一 » (CJK « one », the shape of a dash)
     becomes « – »; other CJK characters are removed: the recogniser is
-    multilingual and reads specks of a bad scan as ideographs.
+    multilingual and reads specks of a bad scan as ideographs.  A list
+    number read with a speck as a second dot (« 7.. ») gets one dot, and a
+    speck read as a full stop just after an article or a preposition
+    (« de.M. », « la. liste ») is removed.
     """
     text = _FULLWIDTH.sub(lambda m: chr(ord(m.group()) - 0xFEE0), str(text))
     text = text.replace("一", "–").replace("\u3000", " ")
     text = _CJK.sub("", text)
+    text = _DOUBLED_DOT.sub(r"\1.", text.strip())
+    text = _SPECK_AFTER_WORD.sub(_drop_speck_dot, text)
     return _SPACES.sub(" ", text).strip()
 
 
@@ -182,9 +208,11 @@ class PageAnalysis:
         self.dropped = dropped          # boxes removed as noise
         self.mean_score = mean_score    # mean recognition score, weighted by length
         self.angle = angle              # page orientation found by PaddleOCR (0, 90, 180, 270)
+        self.rejected_angle = None      # orientation found but not kept (ocr_pipeline.read_page)
         self.furniture = []             # lines removed as running headers / footers
+        self.furniture_lines = []       # the same, as (text, "number" or "running")
         self.blocks = []
-        self.accent_fixes = []          # (wrong, right): accents corrected (ocr_core.repair_accents)
+        self.word_fixes = []            # (wrong, right): misread words corrected (ocr_core.repair_words)
 
     @property
     def characters(self):
@@ -242,8 +270,21 @@ def analyse_boxes(raw):
             continue
         items.append(Item(cleaned, score, x1, y1, x2, y2))
     mean_score = weighted / total if total else 0.0
-    angle = raw.get("angle")
-    return PageAnalysis(items, width, height, skew, dropped, mean_score, angle)
+    page = PageAnalysis(items, width, height, skew, dropped, mean_score, raw.get("angle"))
+    page.rejected_angle = raw.get("rejected_angle")
+    return page
+
+
+def reading_weight(raw):
+    """Letters read with confidence in a raw page: the sum, over the boxes
+    read with a score of at least MIN_SCORE, of their letters times their
+    score.  Digits do not count: « 2026 » or « 344 » are read the same way
+    up or down.  A page read upside down gives few letters, with low scores."""
+    weight = 0.0
+    for text, score in zip(raw.get("texts") or [], raw.get("scores") or []):
+        if score >= MIN_SCORE:
+            weight += score * sum(c.isalpha() for c in str(text))
+    return weight
 
 
 # ---------------------------------------------------------------------------
@@ -328,7 +369,10 @@ def is_classification(text):
 
 
 def is_furniture_text(text):
-    """A page number, a classification reference, or both (« C2-Standard-C2-02 Page 1 sur 2 »)."""
+    """A page number, a classification reference, or both (« C2-Standard-C2-02 Page 1 sur 2 »).
+
+    Two numbers side by side (« 2024 352 ») are not: a row of figures.
+    """
     text = text.strip()
     if not text or len(text) > 90:
         return False
@@ -337,13 +381,20 @@ def is_furniture_text(text):
     words = text.split(" ")
     for k in range(1, len(words)):
         left, right = " ".join(words[:k]), " ".join(words[k:])
-        if (is_page_number(left) or is_classification(left)) and (is_page_number(right) or is_classification(right)):
+        if (is_classification(left) and (is_page_number(right) or is_classification(right))
+                or is_page_number(left) and is_classification(right)):
             return True
     return False
 
 
+_BARE_NUMBER = re.compile(r"\d{1,4}")
+_DIGITS = re.compile(r"\d+")
+_NUMBERS = re.compile(r"(?<![^\W_])\d+(?![^\W_])")   # numbers alone, not « C1 » or « 2O25 »
+MAX_BARE_PAGE_NUMBER = 999   # a bare number above (« 2026 ») is a page number only if it follows the pages
+
+
 def _furniture_key(text):
-    return re.sub(r"\d+", "#", text.casefold()).strip()
+    return _DIGITS.sub("#", text.casefold()).strip()
 
 
 def _band_lines(page):
@@ -355,42 +406,143 @@ def _band_lines(page):
     return [(line, "top" if line.y2 <= top else "bottom") for line in lines]
 
 
+def _outermost(line, band, lines):
+    """No other line of the same band is closer to the page edge."""
+    margin = 0.5 * line.h
+    if band == "top":
+        return all(other.y1 >= line.y1 - margin for other, b in lines if b == band)
+    return all(other.y2 <= line.y2 + margin for other, b in lines if b == band)
+
+
+def _detached(line, band, page, band_lines):
+    """The line is apart from the body text: closest to the page edge, or
+    separated from the body by a blank of at least a line height."""
+    if _outermost(line, band, band_lines):
+        return True
+    in_band = {id(i) for other, _ in band_lines for i in other.items}
+    body = [i for i in page.items if id(i) not in in_band]
+    if band == "top":
+        below = [i.y1 for i in body if i.y1 >= line.y2 - 0.5 * line.h]
+        return not below or min(below) - line.y2 >= line.h
+    above = [i.y2 for i in body if i.y2 <= line.y1 + 0.5 * line.h]
+    return not above or line.y1 - max(above) >= line.h
+
+
+def _same_running_line(a, b, page_gap, page_count):
+    """Two band lines of different pages are the same running header or footer.
+
+    Their texts must be alike (numbers aside) and their numbers equal, but
+    one: a number that follows the pages (« Rapport 2025 – 3 » / « – 4 »),
+    a number more or less (the OCR glued « Page1 »), or, on documents of 3
+    pages or more, any one number misread.  Two numbers that change
+    (« 1 Voir l'annexe 2 » / « 2 Voir l'annexe 3 », footnotes) make
+    different lines.  Returns None (different), "same" or "numbered".
+    """
+    if difflib.SequenceMatcher(None, _furniture_key(a), _furniture_key(b)).ratio() < 0.85:
+        return None
+    numbers_a, numbers_b = _NUMBERS.findall(a), _NUMBERS.findall(b)
+    if len(numbers_a) == len(numbers_b):  # compared in place
+        changes = [([x], [y]) for x, y in zip(numbers_a, numbers_b) if x != y]
+    else:
+        changes = [(numbers_a[i1:i2], numbers_b[j1:j2]) for tag, i1, i2, j1, j2
+                   in difflib.SequenceMatcher(None, numbers_a, numbers_b, autojunk=False).get_opcodes()
+                   if tag != "equal"]
+    if not changes:
+        return "same"
+    if len(changes) > 1:
+        return None
+    old, new = changes[0]
+    if len(old) == len(new) == 1 and int(new[0]) - int(old[0]) == page_gap:
+        return "numbered"
+    return "same" if len(old) + len(new) == 1 or page_count >= 3 else None
+
+
 def remove_furniture(pages):
     """Remove running headers and footers from every page (in place).
 
-    A line of the top or bottom band is removed when it is a page number, a
-    classification reference or both, or when the same text (numbers
-    aside) is found in the same band on at least two pages and on at least
-    half of the pages.  Removed lines are kept in ``page.furniture``.
+    Only lines of the top and bottom bands are candidates.  A line is removed
+    when it is:
+
+    - a page number in an explicit form (« - 3 - », « Page 3 sur 8 »,
+      « 3/8 », « p. 3 »), a classification reference, or both (with, next
+      to the reference, at most one number and specks of 1 or 2 signs);
+    - a bare number (« 3 ») that follows the page index (its difference with
+      the page index is the same on at least two pages), or, when no page
+      confirms a numbering, a number up to MAX_BARE_PAGE_NUMBER alone on the
+      line closest to the page edge (one-page document);
+    - a line apart from the body text (_detached) found in the same band on
+      at least two pages and on at least half of the pages
+      (_same_running_line); a line whose only change is a number that
+      follows the pages must also be the closest to the page edge on both
+      pages (a footnote « 1 Ibid. » above the footer stays).
+
+    A row of figures (« 2024  352  298 ») or a year alone (« 2026 ») is never
+    taken for a page number.  Removed lines are kept, as ``(text, kind)``
+    with kind "number" or "running", in ``page.furniture_lines`` and their
+    texts in ``page.furniture``.
     """
     bands = [_band_lines(page) for page in pages]
-    keys = [[(_furniture_key(line.text), band) for line, band in lines] for lines in bands]
-    repeated = set()
-    if len(pages) >= 2:
-        for p, page_keys in enumerate(keys):
-            for key, band in page_keys:
-                if len(key) < 4 or (key, band) in repeated:
+    # Bare numbers: does a numbering follow the pages?
+    offsets = {}
+    bare = {}
+    for p, lines in enumerate(bands):
+        seen = set()
+        for k, (line, band) in enumerate(lines):
+            cells = line.cell_texts()
+            if len(cells) == 1 and _BARE_NUMBER.fullmatch(cells[0]):
+                value = int(cells[0])
+                bare[(p, k)] = value
+                if (band, value - p) not in seen:
+                    seen.add((band, value - p))
+                    offsets[(band, value - p)] = offsets.get((band, value - p), 0) + 1
+    confirmed = {key for key, count in offsets.items() if count >= 2}
+
+    def page_number(p, k, line, band):
+        value = bare[(p, k)]
+        if (band, value - p) in confirmed:
+            return True
+        if any((band, v - p) in confirmed for (q, j), v in bare.items() if q == p and j != k):
+            return False  # the page has its confirmed number elsewhere
+        return value <= MAX_BARE_PAGE_NUMBER and _outermost(line, band, bands[p])
+
+    def running(p, line, band):
+        if not _detached(line, band, pages[p], bands[p]):
+            return False
+        found = 1
+        for q, other_lines in enumerate(bands):
+            if q == p:
+                continue
+            for other, other_band in other_lines:
+                if other_band != band or len(_furniture_key(other.text)) < 4:
                     continue
-                found = 1
-                for q, other_keys in enumerate(keys):
-                    if q != p and any(b == band and difflib.SequenceMatcher(None, key, k).ratio() >= 0.85
-                                      for k, b in other_keys):
-                        found += 1
-                if found >= 2 and found * 2 >= len(pages):
-                    repeated.add((key, band))
-    for page, lines, page_keys in zip(pages, bands, keys):
+                match = _same_running_line(line.text, other.text, q - p, len(pages))
+                if match == "same" or (match == "numbered" and _outermost(line, band, bands[p])
+                                       and _outermost(other, band, other_lines)):
+                    found += 1
+                    break
+        return found >= 2 and found * 2 >= len(pages)
+
+    for p, (page, lines) in enumerate(zip(pages, bands)):
         doomed = []
-        for (line, band), (key, _) in zip(lines, page_keys):
-            furniture = is_furniture_text(line.text) or all(is_furniture_text(c) for c in line.cell_texts())
-            if not furniture and len(pages) >= 2:
-                furniture = any(b == band and difflib.SequenceMatcher(None, key, k).ratio() >= 0.85
-                                for k, b in repeated)
-            if furniture:
-                doomed.append(line)
+        for k, (line, band) in enumerate(lines):
+            cells = line.cell_texts()
+            kind = None
+            if (p, k) in bare:
+                kind = "number" if page_number(p, k, line, band) else None
+            elif is_furniture_text(line.text) or (
+                    any(is_classification(c) for c in cells)
+                    and all(is_classification(c) or is_page_number(c) or len(c) <= 2 for c in cells)
+                    and sum(1 for c in cells if is_page_number(c)) <= 1):
+                kind = "number" if is_page_number(line.text) else "running"
+            elif len(pages) >= 2 and len(_furniture_key(line.text)) >= 4 and running(p, line, band):
+                kind = "running"
+            if kind:
+                doomed.append((line, kind))
         if doomed:
-            removed = {id(i) for line in doomed for i in line.items}
+            removed = {id(i) for line, _ in doomed for i in line.items}
             page.items = [i for i in page.items if id(i) not in removed]
-            page.furniture.extend(line.text for line in doomed)
+            page.furniture.extend(line.text for line, _ in doomed)
+            page.furniture_lines.extend((line.text, kind) for line, kind in doomed)
 
 
 # ---------------------------------------------------------------------------
@@ -418,7 +570,7 @@ def _vertical_cut(items, text_width, median_height):
         gap = ordered[k].x1 - right
         if gap >= 0.5 * median_height:
             left_part, right_part = ordered[:k], ordered[k:]
-            if _is_column(left_part, text_width) and _is_column(right_part, text_width):
+            if _side_by_side(left_part, right_part, text_width):
                 top = max(min(i.y1 for i in left_part), min(i.y1 for i in right_part))
                 bottom = min(max(i.y2 for i in left_part), max(i.y2 for i in right_part))
                 shorter = min(max(i.y2 for i in part) - min(i.y1 for i in part) for part in (left_part, right_part))
@@ -430,6 +582,23 @@ def _vertical_cut(items, text_width, median_height):
 
 def _is_column(items, text_width):
     return len(items) >= 2 and max(i.w for i in items) > COLUMN_MIN_WIDTH * text_width
+
+
+def _side_by_side(left, right, text_width):
+    """Two text columns, or a narrow side column (NARROW_COLUMN_MIN_WIDTH to
+    COLUMN_MIN_WIDTH of the text width) beside a column, whose lines run on
+    as sentences (at least two lines continue the one above: lower-case
+    start, no final punctuation above).  A table « Clé ⇥ valeur », whose
+    labels do not run on, stays a table."""
+    wide_left, wide_right = _is_column(left, text_width), _is_column(right, text_width)
+    if wide_left and wide_right:
+        return True
+    narrow = right if wide_left else left if wide_right else None
+    if narrow is None or max(i.w for i in narrow) < NARROW_COLUMN_MIN_WIDTH * text_width:
+        return False
+    lines = group_lines(narrow)
+    return len(lines) >= 3 and sum(1 for a, b in zip(lines, lines[1:]) if _goes_on(a, b)
+                                   and b.text[:1].islower()) >= 2
 
 
 def xy_cut(items, text_width, median_height, key="", depth=0):
@@ -498,6 +667,13 @@ class Block:
 
 
 def _is_table_row(line):
+    """Two cells or more, unless the line is a list item whose marker stands
+    apart from its text (« 1.      Le locataire… »: a hanging list)."""
+    if len(line.cells) == 2:
+        first = " ".join(i.text for i in line.cells[0]).strip()
+        marker = MARKER.match(first)
+        if marker and marker.end() == len(first):
+            return False
     return len(line.cells) >= 2
 
 
@@ -520,20 +696,103 @@ def _first_word(text):
     return match.group() if match else ""
 
 
-def _ended_on_purpose(line, following, right_edge):
-    """Would the first word of ``following`` have fitted at the end of ``line``?"""
+# Words after which a sentence cannot end: a line that ends with one of them
+# goes on in the next line (« … une installation datant de / 1974 et … »).
+_CONTINUING_WORDS = frozenset("""
+    à au aux avec chez contre dans de des du dès en entre et la le les leur leurs mais ni ou par parmi
+    pour sans selon sous sur vers un une ce cet cette ces son sa ses mon ma mes notre nos votre vos que
+    qui dont où ne se il ils elle elles on nous vous
+    the an of and or to in on at by for with from that
+""".split())
+_SENTENCE_END = ".!?…»\")]"
+
+
+def _goes_on(line, following):
+    """The sentence obviously goes on from ``line`` to ``following``.
+
+    Never after a punctuation that may end a sentence or a list item
+    (« . ! ? … » ) : ; »).  Otherwise true when ``following`` starts with a
+    lower-case letter, or when ``line`` ends with an apostrophe or a word
+    after which a sentence cannot end (« de », « et », « la »…).
+    """
+    end = line.text.rstrip()
+    if not end or end[-1] in _SENTENCE_END + ":;":
+        return False
+    if following.text[:1].islower() or end[-1] in "'’":
+        return True
+    last = re.search(r"([^\W\d_]+)$", end)
+    return last is not None and last.group(1) in _CONTINUING_WORDS
+
+
+def _ended_on_purpose(line, following, right_edge, margins=None):
+    """Did ``line`` end a paragraph?
+
+    Not when it ends with a word cut at the line end.  Otherwise, yes when
+    the first word of ``following`` would have fitted at the end of
+    ``line``: the line was ended on purpose.  When the sentence obviously
+    goes on (_goes_on), the word must have fitted CONTINUATION_ROOM times:
+    the width test alone cuts ragged text (aligned on the left only) in the
+    middle of sentences, where a short word or a number seems to fit.
+
+    ``margins`` are the left margins near ``line`` and ``following``
+    (_local_margins).  Two lines that both start right of their margin are
+    list items whose « – » or « • » the scan lost, or the lines of one such
+    item: the plain test separates the items even when a lost « ; » makes
+    the sentence seem to go on, and an item that ends with « ; » ends there.
+    A line that ends with « : » and an indented line start such a list.
+    """
     if re.search(r"[^\W\d_][-‐\u00ad]$", line.text):
         return False  # a word cut at the line end
-    width = following.char_width
-    needed = (len(_first_word(following.text)) + 2) * width
-    return line.x2 + needed < right_edge
+    in_list = margins is not None and all(
+        one.x1 - margin > 1.5 * one.char_width for one, margin in zip((line, following), margins))
+    if in_list and line.text.rstrip().endswith(";"):
+        return True  # « ; » ends the items of a list
+    if line.text.rstrip().endswith(":") and _indented(following, line):
+        return True  # « … les points suivants : » and an indented list
+    if _goes_on(line, following) and not _indented(following, line) and not in_list:
+        # The estimated width of a word may be off by a third (« 1974 »,
+        # « Montagnier »); a list whose markers the scan lost (short lines
+        # starting with a lower-case letter) leaves far more room.  A line
+        # indented from the previous one starts such a list, or a
+        # paragraph: plain test.
+        return _first_word_fits(line, following, right_edge, factor=CONTINUATION_ROOM)
+    return _first_word_fits(line, following, right_edge)
 
 
-def split_blocks(lines, pitch, left_edge, right_edge, text_left, text_width):
-    """Blocks of one region (lines top to bottom)."""
+def _local_margins(lines):
+    """Left margin near each line: the leftmost start among the
+    LOCAL_MARGIN_LINES lines before and after it.  Local, so that a page
+    left slightly skewed does not make the lines of its lower part seem
+    indented."""
+    return [min(other.x1 for other in lines[max(0, k - LOCAL_MARGIN_LINES):k + LOCAL_MARGIN_LINES + 1])
+            for k in range(len(lines))]
+
+
+def _indented(following, line):
+    """``following`` starts further right than ``line`` (by 1.5 characters)."""
+    return following.x1 - line.x1 > 1.5 * following.char_width
+
+
+def _first_word_fits(line, following, right_edge, factor=1.0):
+    """Would the first word of ``following`` have fitted at the end of ``line``
+    (with ``factor`` times the room it needs)?"""
+    needed = (len(_first_word(following.text)) + 2) * following.char_width
+    return line.x2 + factor * needed < right_edge
+
+
+def split_blocks(lines, pitch, left_edge, right_edge, text_left, text_width, median_height=None):
+    """Blocks of one region (lines top to bottom).
+
+    A larger vertical gap starts a new block, unless the sentence obviously
+    goes on (_goes_on) from a full line (the next word did not fit) to a
+    line that is not indented from it, across a gap under 2 line pitches, scaled by
+    the size of the text: the lines of a title in a larger font are further
+    apart.
+    """
     if not lines:
         return []
     table_rows = _table_runs(lines)
+    margins = _local_margins(lines)
     blocks = []
     current, gap_before, start = [lines[0]], True, 0
 
@@ -544,7 +803,13 @@ def split_blocks(lines, pitch, left_edge, right_edge, text_left, text_width):
 
     for k in range(1, len(lines)):
         previous, line = lines[k - 1], lines[k]
-        gap = line.cy - previous.cy > PARAGRAPH_PITCH * pitch
+        distance = line.cy - previous.cy
+        gap = distance > PARAGRAPH_PITCH * pitch
+        if gap and median_height:
+            size = max(1.0, (previous.h + line.h) / 2 / median_height)
+            gap = (distance >= 2 * pitch * size or not _goes_on(previous, line)
+                   or _first_word_fits(previous, line, right_edge)
+                   or _indented(line, previous))
         in_table, was_table = k in table_rows, (k - 1) in table_rows
         if in_table and was_table:  # rows of the same table, whatever their spacing
             current.append(line)
@@ -553,7 +818,7 @@ def split_blocks(lines, pitch, left_edge, right_edge, text_left, text_width):
                     and line.x1 - text_left > FLOATING_INDENT * text_width
                     and previous.x2 < right_edge - 2 * line.char_width)
         if not (gap or in_table or was_table or MARKER.match(line.text) is not None
-                or _ended_on_purpose(previous, line, right_edge) or floating):
+                or _ended_on_purpose(previous, line, right_edge, margins[k - 1:k + 1]) or floating):
             current.append(line)
             continue
         blocks.append(Block(kind_of(start), current, gap_before))
@@ -706,7 +971,7 @@ def layout_page(page, known=None):
     blocks = []
     for key, lines in region_lines:
         left, right = edges[key]
-        blocks.extend(split_blocks(lines, pitch, left, right, text_left, text_width))
+        blocks.extend(split_blocks(lines, pitch, left, right, text_left, text_width, median_height))
     page.blocks = blocks
     page.pitch = pitch
     page.median_height = median_height
@@ -747,6 +1012,79 @@ def analyse_document(raw_pages, known_words=None):
     for page in pages:
         finish_blocks(page, known)
     return pages
+
+
+_LIST_NUMBER = re.compile(r"^(\d{1,2})([.)])\s")
+
+
+def _numbering_jumps(pages):
+    """``[(before, after, style, missing)]``: the numbered blocks around each
+    jump of a numbered list, ``before`` and ``after`` being ``(page index,
+    block)`` (see numbering_gaps)."""
+    found = []  # (page index, block, number, style)
+    for index, page in enumerate(pages):
+        for block in page.blocks:
+            match = _LIST_NUMBER.match(block.text) if block.kind != "table" else None
+            if match:
+                found.append((index, block, int(match.group(1)), match.group(2)))
+    present = {(number, style) for _page, _block, number, style in found}
+    jumps = []
+    for (p1, b1, previous, style), (p2, b2, number, other) in zip(found, found[1:]):
+        if other == style and 2 <= number - previous <= 3:
+            missing = [n for n in range(previous + 1, number) if (n, style) not in present]
+            if missing:
+                jumps.append(((p1, b1), (p2, b2), style, missing))
+    return jumps
+
+
+def numbering_gaps(pages):
+    """Numbers missing from a numbered list: ``[(page, [numbers])]``.
+
+    The numbers that start blocks (« 1. », « 2) »), in reading order over the
+    whole document: a jump of 2 or 3 (« 1. 2. 4. ») where the missing
+    numbers start no block anywhere is a number the OCR probably lost (a
+    small isolated mark).  A list that starts again at 1 is a new list.
+    """
+    gaps = {}
+    for _before, (page, _block), _style, missing in _numbering_jumps(pages):
+        gaps.setdefault(page, []).extend(missing)
+    return sorted(gaps.items())
+
+
+def lost_number_areas(pages):
+    """Where the numbers that numbering_gaps finds missing should be:
+    ``[(page index, style, [numbers], (x1, y1, x2, y2))]``, a box in the
+    frame of the page image (before de-skewing), to read again.
+
+    Between the line of the number before and the line of the number after
+    (from the top of the text when the number before is on another page),
+    and across the left edge of the numbers of the list (« 7. » is about
+    three characters wide).
+    """
+    areas = []
+    for (p1, before), (page_index, after), style, missing in _numbering_jumps(pages):
+        page = pages[page_index]
+        if not page.items:
+            continue
+        first = after.lines[0]
+        lefts = [b.lines[0].x1 for b in page.blocks
+                 if b.kind != "table" and (m := _LIST_NUMBER.match(b.text)) and m.group(2) == style]
+        width = first.char_width
+        top = before.lines[0].y2 if p1 == page_index else min(i.y1 for i in page.items)
+        bottom = first.y1
+        if bottom - top < 0.8 * first.h:
+            continue
+        x1, x2 = min(lefts) - 3 * width, min(lefts) + 5 * width
+        y1, y2 = top - 0.2 * first.h, bottom + 0.2 * first.h
+        corners = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
+        if abs(page.skew) >= 0.1:
+            corners = _rotate(corners, -page.skew, (page.width / 2, page.height / 2))
+        xs, ys = [c[0] for c in corners], [c[1] for c in corners]
+        box = (max(0, int(min(xs))), max(0, int(min(ys))),
+               min(int(page.width), int(max(xs)) + 1), min(int(page.height), int(max(ys)) + 1))
+        if box[2] > box[0] and box[3] > box[1]:
+            areas.append((page_index, style, missing, box))
+    return areas
 
 
 # ---------------------------------------------------------------------------

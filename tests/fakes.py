@@ -117,11 +117,15 @@ def make_fake_tools(folder, python):
     password, and like poppler, refuses any user password given),
     FAKE_TEXT_LAYER (JSON list: the text of each page in the PDF text layer;
     FAKE_TEXT_LAYER_OCR=1 makes it an earlier OCR layer, « GlyphLessFont »),
+    FAKE_SCANNED_PAGES (JSON list of the pages that are a full-page image,
+    for pdfimages; default: every page without FAKE_TEXT_LAYER, none with it),
     FAKE_MISSPELLED (JSON list of words unknown to the fake enchant-2),
     FAKE_ENCHANT_MISSING (comma-separated dictionaries reported missing),
     FAKE_PAGE_TEXTS (JSON list: the lines recognised on each page; a missing
     page has no text), FAKE_PADDLE_SLEEP (seconds per page in PaddleOCR),
-    FAKE_PADDLE_ARGS (file where the PaddleOCR settings are written).
+    FAKE_PADDLE_ARGS (file where the PaddleOCR settings are written),
+    FAKE_ORIENTATION (« wrong » or « right »: the page orientation classifier
+    turns the pages by 180°, wrongly or rightly).
     The fake PaddleOCR lays the lines out on an A4 page at 300 DPI: one line
     every 90 px from the top, 20 px per character, except page numbers and
     classification references (« C2-Standard-C2-02 »), put in the footer.
@@ -150,6 +154,17 @@ if open(path, 'rb').read(4) != b'%PDF':
     sys.exit(1)
 print('Producer: fake')
 print('Pages:          ' + os.environ.get('FAKE_PAGES', '2'))
+if '-f' in args:
+    for page in range(int(args[args.index('-f') + 1]), int(args[args.index('-l') + 1]) + 1):
+        print(f'Page {page:4d} size:  595.276 x 841.89 pts (A4)')
+        print(f'Page {page:4d} rot:   0')
+""")
+    _write_executable(bin_dir / "pdfimages", header + password_check + """
+default = '[]' if os.environ.get('FAKE_TEXT_LAYER') else json.dumps(list(range(1, int(os.environ.get('FAKE_PAGES', '2')) + 1)))
+print('page   num  type   width height color comp bpc  enc interp  object ID x-ppi y-ppi size ratio')
+print('--------------------------------------------------------------------------------------------')
+for k, page in enumerate(json.loads(os.environ.get('FAKE_SCANNED_PAGES', default))):
+    print(f'{page:4d} {k:5d} image    2480  3508  gray    1   8  jpeg   no      {8 + k:4d}  0   300   300  357K 9.4%')
 """)
     _write_executable(bin_dir / "pdffonts", header + password_check + """
 print('name                                 type              encoding         emb sub uni object ID')
@@ -219,12 +234,18 @@ class PaddleOCR:
             with open(os.environ['FAKE_PADDLE_ARGS'], 'w') as handle:
                 json.dump(kwargs, handle)
 
-    def predict(self, path):
+    def predict(self, path, use_doc_orientation_classify=None):
         if threading.get_ident() != self.thread:
             raise RuntimeError('std::exception')  # oneDNN predictor used from another thread
         time.sleep(float(os.environ.get('FAKE_PADDLE_SLEEP', '0')))
         page = int(re.search(r'page-(\\d+)', path).group(1))
         lines = self.texts[page - 1] if page <= len(self.texts) else []
+        # FAKE_ORIENTATION: the classifier turns the page by 180°, wrongly
+        # (« wrong »: the page is upright) or rightly (« right »)
+        turned = os.environ.get('FAKE_ORIENTATION') and use_doc_orientation_classify is not False
+        upside_down = os.environ.get('FAKE_ORIENTATION') == ('wrong' if turned else 'right')
+        if upside_down:
+            lines = ['e s ur' for line in lines]
         boxes, body, footer = [], 0, 0
         for line in lines:
             if FURNITURE.match(line):
@@ -233,8 +254,8 @@ class PaddleOCR:
                 y, body = 400 + 90 * body, body + 1
             boxes.append([300, y, 300 + 20 * len(line), y + 45])
         polys = [[[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]] for b in boxes]
-        return [{'rec_texts': lines, 'rec_boxes': boxes, 'rec_scores': [0.99] * len(lines), 'rec_polys': polys,
-                 'doc_preprocessor_res': {'angle': 0, 'output_img': Shape()}}]
+        return [{'rec_texts': lines, 'rec_boxes': boxes, 'rec_scores': [0.55 if upside_down else 0.99] * len(lines),
+                 'rec_polys': polys, 'doc_preprocessor_res': {'angle': 180 if turned else 0, 'output_img': Shape()}}]
 """, encoding="utf-8")
     return bin_dir, module_dir
 

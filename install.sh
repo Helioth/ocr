@@ -36,7 +36,7 @@ done
 # Missing processing tools do not prevent the installation of the launcher,
 # but they are reported now rather than at the first conversion.
 warnings=0
-for tool in pdfinfo pdftoppm pdftotext pdffonts; do
+for tool in pdfinfo pdftoppm pdftotext pdffonts pdfimages; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "Attention : $tool est absent (sudo apt install poppler-utils)." >&2
         warnings=1

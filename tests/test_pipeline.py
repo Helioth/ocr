@@ -70,6 +70,13 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(stages, [1, 2, 3, 4])
         self.assertEqual(self.workdirs(), [], "the work folder must be removed after a success")
         self.assertEqual([p.name for p in self.folder.iterdir() if p.name.endswith(".part")], [])
+        # The journal shows the text removed as headers and footers.
+        messages = [e["message"] for e in events if e["type"] == "log"]
+        self.assertIn("Texte retiré : « 1 » (pages 1, 2) ; « C2-Standard-C2-02 » (pages 1, 2).", messages)
+        self.assertEqual(done["removed"], [{"page": 1, "text": "1", "kind": "number"},
+                                           {"page": 1, "text": "C2-Standard-C2-02", "kind": "running"},
+                                           {"page": 2, "text": "2", "kind": "number"},
+                                           {"page": 2, "text": "C2-Standard-C2-02", "kind": "running"}])
 
     def test_with_llm_corrections(self):
         answers = [
@@ -121,13 +128,45 @@ class PipelineTest(unittest.TestCase):
     def test_accent_misread_is_repaired_without_llm(self):
         # The fake dictionaries know every word but these: « lièu » has one known
         # form, « lieu »; « dü » two, « du » and « dû » (left as it is).
-        misspelled = ({"lièu", "dü"} | ocr_core.accent_variants("lièu") | ocr_core.accent_variants("dü")) - {
-            "lieu", "du", "dû"}
+        misspelled = ({"lièu", "dü"} | ocr_core.accent_variants("lièu") | ocr_core.accent_variants("dü")
+                      | ocr_core.confusion_variants("lièu") | ocr_core.confusion_variants("dü")) - {"lieu", "du", "dû"}
         code, events, err = self.run_pipeline("--no-llm", pages=[["Au lièu de la réunion, il est dü."]],
                                               FAKE_MISSPELLED=json.dumps(sorted(misspelled)))
         self.assertEqual(code, 0, err)
         self.assertEqual(self.output.read_text(encoding="utf-8"), "Au lieu de la réunion, il est dü.\n")
-        self.assertTrue(any("accent corrigé : lièu → lieu" in e.get("message", "") for e in events))
+        self.assertTrue(any("mot corrigé (accent ou lettre mal lus, d'après les dictionnaires) : lièu → lieu"
+                            in e.get("message", "") for e in events))
+
+    def test_page_turned_by_mistake_is_read_upright(self):
+        # The orientation classifier may turn an upright page that has little
+        # text; read upside down, it gives noise.  A turned page is also read
+        # as it is, and the reading with more letters read with confidence wins.
+        pages = [["Chiffres clés", "Le tableau ci-dessous compare les dossiers."]]
+        for orientation, note in (("wrong", "lue droite (elle se lit mieux ainsi que tournée de 180°)"),
+                                  ("right", "page tournée de 180° redressée")):
+            with self.subTest(orientation):
+                code, events, err = self.run_pipeline("--no-llm", "--overwrite", pages=pages,
+                                                      FAKE_ORIENTATION=orientation)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(self.output.read_text(encoding="utf-8"),
+                                 "Chiffres clés\nLe tableau ci-dessous compare les dossiers.\n")
+                messages = [e.get("message", "") for e in events]
+                self.assertTrue(any(note in m for m in messages), messages)
+
+    def test_numbered_list_with_a_gap(self):
+        # « 3. » missing: its place is read again; here the fake page image
+        # cannot be opened, which must not cost the document.  The gap is
+        # reported.
+        pages = [["Règlement", "1. La salle est louée.", "2. Les demandes vont au greffe.",
+                  "La location suit l'ordre des demandes.", "4. Le tarif est fixé."]]
+        code, events, err = self.run_pipeline("--no-llm", pages=pages)
+        self.assertEqual(code, 0, err)
+        self.assertIn("4. Le tarif est fixé.", self.output.read_text(encoding="utf-8"))
+        warnings = [e["message"] for e in events if e.get("level") == "warning"]
+        self.assertIn("Page 1 : la liste numérotée saute « 3. » (numéro peut-être perdu par l'OCR) ; "
+                      "vérifier ce passage.", warnings)
+        self.assertIn("seconde lecture des numéros impossible", err)
+        self.assertEqual(self.workdirs(), [])
 
     def test_without_dictionaries(self):
         # Without dictionaries the suspicious words cannot be found: the LLM
@@ -307,15 +346,17 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(self.workdirs(), [], "nothing must start")
 
     def test_paddleocr_settings(self):
-        # Measured on the bench: page orientation on, detection on 1920 px;
-        # document unwarping and per-line orientation lose text (audit A10).
+        # Measured on the bench: page orientation on, detection on 1920 px with
+        # lower thresholds (1.1.1: list numbers kept); document unwarping and
+        # per-line orientation lose text (audit A10).
         record = self.folder / "paddle.json"
         code, _events, err = self.run_pipeline("--no-llm", FAKE_PADDLE_ARGS=record)
         self.assertEqual(code, 0, err)
         settings = json.loads(record.read_text())
         self.assertEqual(settings, {"use_doc_orientation_classify": True, "use_doc_unwarping": False,
                                     "use_textline_orientation": False, "text_det_limit_type": "max",
-                                    "text_det_limit_side_len": 1920, "lang": "fr"})
+                                    "text_det_limit_side_len": 1920, "text_det_thresh": 0.2,
+                                    "text_det_box_thresh": 0.45, "lang": "fr"})
 
     def test_cancel_during_the_final_write_keeps_the_result(self):
         # SIGTERM arrives while the text file is being written: "done" must
@@ -394,6 +435,61 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(sum(1 for e in events if e["type"] == "error"), 1)
         self.assertFalse(self.output.exists())
 
+    def serve(self, jobs, *args, close=True, **env):
+        """``ocr_pipeline.py --serve``: the documents are sent one per line on its input."""
+        environment = fake_env(self.bin, self.modules, self.cache, None,
+                               FAKE_PAGES=len(PAGES), FAKE_PAGE_TEXTS=json.dumps(PAGES), **env)
+        process = subprocess.Popen([sys.executable, str(PIPELINE), "--serve", "--no-llm", *args],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   env=environment, cwd=ROOT, start_new_session=True)
+        for job in jobs:
+            process.stdin.write((json.dumps(job) + "\n").encode())
+        process.stdin.flush()
+        if close:  # end of the input: the process ends after the last document
+            process.stdin.close()
+            process.stdin = None
+        return process
+
+    def test_serve_keeps_paddleocr_loaded(self):
+        # The GUI sends the documents of a batch to one process: PaddleOCR is
+        # loaded once, each document ends with an "idle" event.
+        second = self.folder / "Deuxième.pdf"
+        second.write_bytes(b"%PDF-1.4 fake")
+        self.output.write_text("ancien")
+        jobs = [{"input": str(self.pdf), "output": str(self.folder / "un.txt")},
+                {"input": str(self.folder / "absent.pdf"), "output": None},
+                {"input": str(second), "output": str(self.output), "overwrite": True, "password": None}]
+        process = self.serve(jobs)
+        out, err = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 0, err.decode())
+        events = [json.loads(line) for line in out.decode().splitlines()]
+        messages = [e.get("message", "") for e in events]
+        self.assertEqual(sum(1 for m in messages if m.startswith("Initialisation de PaddleOCR")), 1)
+        self.assertEqual([e["type"] for e in events if e["type"] in ("file", "done", "error", "idle")],
+                         ["file", "done", "idle", "file", "error", "idle", "file", "done", "idle"])
+        self.assertIn("Directive", (self.folder / "un.txt").read_text(encoding="utf-8"))
+        self.assertIn("Suite du texte", self.output.read_text(encoding="utf-8"))
+        # A password travels in the request, never on the command line.
+        process = self.serve([{"input": str(self.pdf), "output": str(self.folder / "deux.txt"),
+                               "password": "secret"}], FAKE_PASSWORD="secret")
+        out, err = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 0, err.decode())
+        self.assertTrue((self.folder / "deux.txt").is_file())
+
+    def test_serve_cancellation(self):
+        process = self.serve([{"input": str(self.pdf), "output": str(self.folder / "un.txt")}], close=False,
+                             FAKE_PADDLE_SLEEP="30")
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and not any((self.cache / "ocr" / "work").glob("*/")):
+            time.sleep(0.05)
+        time.sleep(0.5)
+        os.killpg(process.pid, signal.SIGTERM)
+        out, _err = process.communicate(timeout=20)
+        self.assertEqual(process.returncode, 130)
+        self.assertEqual(json.loads(out.decode().splitlines()[-1]), {"type": "cancelled"})
+        self.assertFalse((self.folder / "un.txt").exists())
+        self.assertEqual(self.workdirs(), [])
+
     def test_readable_output_for_a_person(self):
         code, out, err = self.run_files(str(self.pdf), "--human")
         self.assertEqual(code, 0, err)
@@ -441,12 +537,60 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(record.exists())
         self.assertTrue(any("OCR précédent" in e.get("message", "") for e in events))
 
+    def test_scanned_page_with_a_text_layer_is_read_by_the_ocr(self):
+        # A scan stamped by a software, or carrying a copier's invisible
+        # OCR: the text layer is partial or of unknown quality.
+        stamp = ["COPIE CONFORME - 12.03.2026", "COPIE CONFORME - 12.03.2026"]
+        record = self.folder / "paddle.json"
+        code, events, err = self.run_pipeline(FAKE_TEXT_LAYER=json.dumps(stamp), FAKE_SCANNED_PAGES="[1, 2]",
+                                              FAKE_PADDLE_ARGS=record)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(record.exists(), "the pages are read by PaddleOCR")
+        text = self.output.read_text(encoding="utf-8")
+        self.assertIn("Les règles de l'lA s'appliquent", text)
+        self.assertNotIn("COPIE CONFORME", text)
+        self.assertEqual(events[-1]["text_layer_pages"], 0)
+        warnings = [e["message"] for e in events if e.get("level") == "warning"]
+        self.assertTrue(any("Pages 1, 2 : image numérisée qui contient aussi du texte" in w for w in warnings),
+                        warnings)
+        # Page by page: a digital page keeps its exact text, the scanned one is read.
+        layer = ["Rapport annuel 2025\nLe texte exact de la première page.", "COPIE CONFORME"]
+        code, events, err = self.run_pipeline("--overwrite", FAKE_TEXT_LAYER=json.dumps(layer),
+                                              FAKE_SCANNED_PAGES="[2]")
+        self.assertEqual(code, 0, err)
+        text = self.output.read_text(encoding="utf-8")
+        self.assertIn("Le texte exact de la première page.", text)
+        self.assertIn("Suite du texte avec", text)
+        self.assertNotIn("COPIE CONFORME", text)
+        self.assertEqual(events[-1]["text_layer_pages"], 1)
+        self.assertTrue(any("(page 1)" in e.get("message", "") for e in events))
+        # "use" takes the text layer all the same, with a warning.
+        code, events, err = self.run_pipeline("--overwrite", "--text-layer", "use",
+                                              FAKE_TEXT_LAYER=json.dumps(stamp), FAKE_SCANNED_PAGES="[1, 2]")
+        self.assertEqual(code, 0, err)
+        self.assertIn("COPIE CONFORME", self.output.read_text(encoding="utf-8"))
+        self.assertTrue(any("seul le texte intégré est repris" in e["message"]
+                            for e in events if e.get("level") == "warning"))
+
+    def test_short_digital_page_uses_its_text_layer(self):
+        # A digital page with little text (no full-page image) is not a scan:
+        # PaddleOCR is not loaded for it.
+        record = self.folder / "paddle.json"
+        code, events, err = self.run_pipeline(FAKE_TEXT_LAYER=json.dumps(["Annexe 3"]), FAKE_PADDLE_ARGS=record,
+                                              pages=[["Annexe 3"]])
+        self.assertEqual(code, 0, err)
+        self.assertFalse(record.exists())
+        self.assertIn("Annexe 3", self.output.read_text(encoding="utf-8"))
+
     def test_password_protected_pdf(self):
-        code, events, _ = self.run_pipeline(FAKE_PASSWORD="secret")
+        code, events, err = self.run_pipeline(FAKE_PASSWORD="secret")
         self.assertEqual(code, 1)
         self.assertIn("protégé par un mot de passe d'ouverture", events[-1]["message"])
-        code, events, _ = self.run_pipeline("--password", "faux", FAKE_PASSWORD="secret")
+        # The French message replaces poppler's: its raw line is not printed.
+        self.assertNotIn("Command Line Error", err)
+        code, events, err = self.run_pipeline("--password", "faux", FAKE_PASSWORD="secret")
         self.assertIn("Mot de passe incorrect", events[-1]["message"])
+        self.assertNotIn("Command Line Error", err)
         code, _events, err = self.run_pipeline("--password", "secret", FAKE_PASSWORD="secret")
         self.assertEqual(code, 0, err)
         self.assertIn("Directive", self.output.read_text(encoding="utf-8"))
@@ -469,6 +613,99 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual((self.folder / "Scan.txt").read_text(encoding="utf-8"), "Texte de l'image scannée.\n")
         self.assertIn("Image JPEG : Scan.jpg — 1 page", out)
+
+    def test_sixteen_bit_image_is_scaled_not_clipped(self):
+        # 16-bit grey scan: paper 65535, ink 6000.  Clipped to 8 bits, every
+        # pixel would be white (blank page, then « aucun texte reconnu »).
+        import ocr_pipeline
+        from PIL import Image, ImageDraw
+        page = Image.new("I", (200, 100), 65535)
+        ImageDraw.Draw(page).rectangle([20, 20, 120, 60], fill=6000)
+        page.convert("I;16").save(self.folder / "Scan16.tif")
+        work = self.folder / "work"
+        work.mkdir()
+        [converted] = ocr_pipeline.image_pages(self.folder / "Scan16.tif", work)
+        with Image.open(converted) as grey:
+            self.assertEqual(grey.mode, "L")
+            self.assertEqual((grey.getpixel((5, 5)), grey.getpixel((50, 40))), (255, round(6000 * 255 / 65535)))
+        # Float and 32-bit images are scaled by the range that holds them.
+        for mode, paper in (("F", 1.0), ("I", 65535)):
+            image = Image.new(mode, (4, 4), paper)
+            image.putpixel((1, 1), 0)
+            self.assertEqual(ocr_pipeline.eight_bit_grey(image).getextrema(), (0, 255), mode)
+
+
+class LostListNumberTest(unittest.TestCase):
+    """Second reading, at full resolution, of the place of a lost list number."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name)
+
+    def raw(self, number_three=None):
+        texts = ["1.", "La salle est louée.", "2.", "Les demandes vont au greffe.", "La location suit l'ordre.",
+                 "4.", "Le tarif est fixé."]
+        boxes = [[300, 500, 340, 540], [500, 500, 880, 540], [300, 620, 340, 660], [500, 620, 1060, 660],
+                 [500, 740, 980, 780], [300, 860, 340, 900], [500, 860, 860, 900]]
+        if number_three:
+            texts.append(number_three)
+            boxes.append([300, 740, 320, 780])
+        polys = [[[a, b], [c, b], [c, d], [a, d]] for a, b, c, d in boxes]
+        return {"texts": texts, "scores": [0.99] * len(texts), "boxes": boxes, "polys": polys, "angle": 0,
+                "width": 1240, "height": 1754}
+
+    def recover(self, raw, answer):
+        import ocr_layout
+        import ocr_pipeline
+        from PIL import Image
+        calls = []
+
+        def page_image(number):
+            path = self.work / f"page-{number}.png"
+            Image.new("L", (raw["width"], raw["height"]), 255).save(path)
+            return path
+
+        def predict(path, **options):
+            with Image.open(path) as crop:
+                calls.append((crop.size, options))
+                height = crop.size[1]
+            # « 3. » where the other numbers are (x 300-340 on the page), half-way down the place,
+            # in the frame of the enlarged crop
+            return [{"rec_texts": [answer], "rec_scores": [0.97],
+                     "rec_boxes": [[120, height // 2 - 40, 200, height // 2 + 40]], "rec_polys": None}]
+
+        pages, _texts = ocr_core.build_pages([raw])
+        areas = ocr_layout.lost_number_areas(pages)
+        found = ocr_pipeline.recover_list_numbers(areas, [raw], page_image, predict, self.work)
+        return found, calls, ocr_core.build_pages([raw])
+
+    def test_lost_number_is_read_again(self):
+        raw = self.raw()
+        found, calls, (pages, texts) = self.recover(raw, "3.")
+        self.assertEqual(found, [(1, "3.")])
+        [(size, options)] = calls
+        self.assertEqual(options, {"use_doc_orientation_classify": False})
+        self.assertEqual(raw["recovered"], ["3."])
+        self.assertEqual([line for line in texts[0].splitlines() if line][1:4],
+                         ["2. Les demandes vont au greffe.", "3. La location suit l'ordre.", "4. Le tarif est fixé."])
+        self.assertEqual(list(self.work.iterdir()), [], "page image and crop deleted")
+
+    def test_number_read_without_its_sign_is_completed(self):
+        raw = self.raw(number_three="3")
+        found, _calls, (_pages, texts) = self.recover(raw, "3.")
+        self.assertEqual(found, [(1, "3.")])
+        self.assertEqual(raw["texts"].count("3."), 1)
+        self.assertNotIn("3", raw["texts"])
+        self.assertIn("3. La location suit l'ordre.", texts[0])
+
+    def test_other_readings_are_ignored(self):
+        for answer in ("5.", "3)", "La", "8"):
+            raw = self.raw()
+            found, _calls, _result = self.recover(raw, answer)
+            self.assertEqual(found, [], answer)
+            self.assertNotIn("recovered", raw)
+
 
 if __name__ == "__main__":
     unittest.main()

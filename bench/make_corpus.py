@@ -7,7 +7,10 @@ Run with the PaddleOCR venv Python (Pillow + OpenCV + numpy), from the bench fol
 Written for the audit of OCR 1.0.6 (documents A, B, C, levels propre to fort);
 OCR 1.1.0 added document D (letter: address block, table without rules, running
 header « n/m ») and the level « tourne » (document A scanned sideways, 90° and
-270°, with a 4° skew).  The PDFs of A, B, C at the four original levels are
+270°, with a 4° skew); OCR 1.1.1 added documents K (ragged right text, narrow
+side column, photocopy), L (typewriter font, hanging numbered list) and M
+(footnotes, a year alone at the top, figures at the bottom of a page), at the
+levels propre, moyen and fort.  The PDFs of A, B, C at the four original levels are
 made of page images byte-identical to the audit's
 (only the PDF dates differ).
 
@@ -46,6 +49,12 @@ FONTS = {
                         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
     "dejavu_sans": ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
                     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+    # OCR 1.1.1
+    "lato": ("/usr/share/fonts/truetype/lato/Lato-Regular.ttf", "/usr/share/fonts/truetype/lato/Lato-Bold.ttf"),
+    "nimbus_mono": ("/usr/share/fonts/opentype/urw-base35/NimbusMonoPS-Regular.otf",
+                    "/usr/share/fonts/opentype/urw-base35/NimbusMonoPS-Bold.otf"),
+    "bookman": ("/usr/share/fonts/opentype/urw-base35/URWBookman-Light.otf",
+                "/usr/share/fonts/opentype/urw-base35/URWBookman-Demi.otf"),
 }
 NBSP = "\u00a0"
 INK = 25
@@ -132,6 +141,7 @@ class Page:
         self.image = Image.new("L", (W, H), 255)
         self.draw = ImageDraw.Draw(self.image)
         self.units = []
+        self.notes = []
 
 
 def draw_line(draw, words, font, x, y, width, justify):
@@ -158,6 +168,8 @@ class Layout:
         self.y = MARGIN_T
         self.width = W - MARGIN_L - MARGIN_R
         self.last_kind = None
+        self.justify = doc.get("justify", True)
+        self.margin_b = doc.get("margin_b", MARGIN_B)
 
     @property
     def page(self):
@@ -169,7 +181,7 @@ class Layout:
         self.last_kind = None
 
     def ensure(self, height):
-        if self.y + height > H - MARGIN_B:
+        if self.y + height > H - self.margin_b:
             self.new_page()
 
     def paragraph(self, text, font, x, width, justify=True, line_h=None, unit_prefix=None,
@@ -218,6 +230,9 @@ class Layout:
         widths = [self.width * f for f in fracs]
         row_h = self.line_h * 0.95 + 2 * pad
         self.y += px(4)
+        if (options or {}).get("bottom"):
+            # the table ends at the bottom margin (its last rows in the footer band)
+            self.y = max(self.y, H - self.margin_b - row_h * len(rows) - 1)
         self.ensure(row_h * len(rows))
         top = self.y
         for r, row in enumerate(rows):
@@ -293,6 +308,27 @@ class Layout:
             self.page.units.append(item[6])
         self.y = bottom + px(6)
 
+    def side(self, side_blocks, main_blocks, frac):
+        """A narrow column (frac of the text width) on the left, the main column on the right."""
+        gutter = 70
+        side_w = self.width * frac
+        top = self.y
+        bottom = top
+        for blocks, x, width in ((side_blocks, MARGIN_L, side_w),
+                                 (main_blocks, MARGIN_L + side_w + gutter, self.width - side_w - gutter)):
+            y = top
+            for kind, text in blocks:
+                font = self.fonts.get("b" if kind == "h2" else "r", 1.0)
+                lines = wrap(text, font, width, False)
+                for k, words in enumerate(lines):
+                    draw_line(self.page.draw, words, font, x, y, width,
+                              self.justify and kind == "p" and k < len(lines) - 1)
+                    y += self.line_h
+                y += px(3) if kind == "h2" else px(self.doc["after_pt"])
+                self.page.units.append(reference_text(text))
+            bottom = max(bottom, y)
+        self.y = bottom + px(6)
+
     def render(self):
         doc = self.doc
         after = px(doc["after_pt"])
@@ -315,15 +351,25 @@ class Layout:
             elif kind == "h2":
                 self.text_block(block[1], "b", 1.0, justify=False, before=px(6), after=px(3))
             elif kind == "p":
-                self.text_block(block[1], "r", 1.0, justify=True, after=after)
+                self.text_block(block[1], "r", 1.0, justify=self.justify, after=after)
             elif kind == "bullet":
-                self.text_block(block[1], "r", 1.0, justify=True, indent=95,
+                self.text_block(block[1], "r", 1.0, justify=self.justify, indent=95,
                                 after=list_after if nxt == "bullet" else after,
                                 label=doc["bullet"], label_indent=40)
             elif kind == "item":
-                self.text_block(block[2], "r", 1.0, justify=True, indent=110,
+                self.text_block(block[2], "r", 1.0, justify=self.justify, indent=110,
                                 after=list_after if nxt == "item" else after,
                                 label=block[1], label_indent=40)
+            elif kind == "hang":
+                self.text_block(block[2], "r", 1.0, justify=self.justify, indent=240,
+                                after=list_after if nxt == "hang" else after,
+                                label=block[1], label_indent=0)
+            elif kind == "side":
+                self.side(block[1], block[2], block[3])
+            elif kind == "note":
+                self.page.notes.append(block[1])
+            elif kind == "vspace":
+                self.y += px(block[1])
             elif kind == "table":
                 self.table(block[1], block[2], block[3] if len(block) > 3 else None)
             elif kind == "addr":
@@ -336,15 +382,29 @@ class Layout:
             elif kind == "sign":
                 self.y += px(14)
                 self.text_block(block[1], "r", 1.0, justify=False, align="right")
+        # footnotes (part of the text) at the bottom of their page, below a short rule
+        note_font = self.fonts.get("r", 0.8)
+        for page in self.pages:
+            ny = H - 330
+            if page.notes:
+                page.draw.line([(MARGIN_L, ny - 20), (MARGIN_L + 500, ny - 20)], fill=INK, width=2)
+            for note in page.notes:
+                page.draw.text((MARGIN_L, ny), note, font=note_font, fill=INK)
+                ny += px(doc["size_pt"] * 0.8 * 1.25)
+                page.units.append(reference_text(note))
         # footers
         total = len(self.pages)
         footers = []
         small = self.fonts.get("r", 0.75)
-        fy = H - 250
+        fy = doc.get("footer_y", H - 250)
         for n, page in enumerate(self.pages, 1):
             spec = doc["footer"]
             lines = []
             head = doc.get("header", {})
+            if "center_from2" in head and n >= 2:
+                t = head["center_from2"].format(n=n, total=total)
+                page.draw.text(((W - measure(small, t)) / 2, 150), t, font=small, fill=INK)
+                lines.append(t)
             if "left" in head:
                 page.draw.text((MARGIN_L, 150), head["left"], font=small, fill=INK)
                 lines.append(head["left"])
@@ -382,13 +442,15 @@ LEVELS = {
     "tourne": dict(dpi=200, skew=4.0, blur=0.8, bg=226, contrast=0.78, gradient=0.22, noise=8.0,
                    sp=0.0015, bleed=0.12, jpeg=45, binarize=None, rotate_pages={1: 90, 2: 270}),
 }
-# Levels produced for some documents only.
-LEVEL_DOCS = {"tourne": {"A_directive"}}
-# Per-document overrides at the strong level: B is a binarised photocopy,
+# Levels produced for some documents only (the documents of OCR 1.1.1 have no « léger » level).
+LEVEL_DOCS = {"tourne": {"A_directive"},
+              "leger": {"A_directive", "B_proces_verbal", "C_note_interne", "D_lettre"}}
+# Per-document overrides at the strong level: B and K are binarised photocopies,
 # C has its second page scanned upside down.
 OVERRIDES = {
     ("B_proces_verbal", "fort"): dict(binarize=0.74, jpeg=None),
     ("C_note_interne", "fort"): dict(rotate_pages={2: 180}),
+    ("K_bulletin", "fort"): dict(binarize=0.70, jpeg=None, dpi=200),
 }
 
 

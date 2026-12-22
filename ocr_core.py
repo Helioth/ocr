@@ -32,9 +32,9 @@ def build_pages(raw_pages, known_words=None, markdown=False, french_spacing=True
     ``raw_pages``: PaddleOCR results as given by ``ocr_pipeline.raw_result``
     (texts, scores, boxes, polygons, image size).  ``known_words(words)``
     returns the words known to the dictionaries, for the words cut at a line
-    end and the accents (``repair_accents``); None when no dictionary is
-    available.  Returns ``(pages, texts)``; ``page.accent_fixes`` lists the
-    accents corrected on each page.
+    end and the misread words (``repair_words``); None when no dictionary is
+    available.  Returns ``(pages, texts)``; ``page.word_fixes`` lists the
+    words corrected on each page.
     """
     pages = ocr_layout.analyse_document(raw_pages, known_words)
     texts = [ocr_layout.render_markdown(p) if markdown else ocr_layout.render_text(p) for p in pages]
@@ -42,11 +42,13 @@ def build_pages(raw_pages, known_words=None, markdown=False, french_spacing=True
     if french_spacing:
         texts = ocr_layout.french_spacing(texts)
     texts = [t.strip() + "\n" if t.strip() else "" for t in texts]
-    # Accents: only on the pages read by the OCR, not on the exact text of a digital PDF.
+    # Only on the pages read by the OCR, not on the exact text of a digital PDF.
     scanned = [n for n, raw in enumerate(raw_pages) if raw.get("source") != "pdf"]
-    repaired, fixes = repair_accents([texts[n] for n in scanned], known_words)
+    sure = {word for n in scanned for item in pages[n].items if item.score >= CERTAIN_SCORE
+            for word in words_of(item.text)}
+    repaired, fixes = repair_words([texts[n] for n in scanned], known_words, sure)
     for n, text in zip(scanned, repaired):
-        pages[n].accent_fixes = [(w, r) for w, r in fixes.items() if _whole_word(w).search(texts[n])]
+        pages[n].word_fixes = [(w, r) for w, r in fixes.items() if _whole_word(w).search(texts[n])]
         texts[n] = text
     return pages, texts
 
@@ -62,6 +64,18 @@ _FOREIGN_ACCENTS = {"á": "a", "ã": "a", "å": "a", "í": "i", "ì": "i", "ó":
 _ACCENT_SWAPS = {letter: group.replace(letter, "") for group in _ACCENT_GROUPS for letter in group}
 _ACCENT_SWAPS.update({letter: next(g for g in _ACCENT_GROUPS if base in g)
                       for letter, base in _FOREIGN_ACCENTS.items()})
+# Letters the OCR takes for one another on a photocopy (« informatlon »,
+# « accuell », « rendez-yous », « elassé », « suppiéante », « concermées »).
+_CONFUSIONS = (("l", "i"), ("i", "l"), ("I", "l"), ("l", "I"), ("rn", "m"), ("m", "rn"), ("cl", "d"),
+               ("d", "cl"), ("c", "e"), ("e", "c"), ("v", "y"), ("y", "v"), ("m", "n"), ("n", "m"))
+_DIGIT_CONFUSIONS = (("0", "o"), ("1", "l"), ("1", "i"))
+# Shorter words are too often pieces of a word cut by the scan (« nce », « io »)
+# that a confusion turns into another short word.
+CONFUSION_MIN_LETTERS = 4
+# A line read with this recognition score holds no misread letter: a letter
+# read with a doubt lowers the score of its line below it.  Every word
+# corrected on the bench comes from a line scored 0.998 or less.
+CERTAIN_SCORE = 0.999
 
 
 def _whole_word(word):
@@ -77,28 +91,79 @@ def accent_variants(word):
     return variants
 
 
-def repair_accents(texts, known_words):
-    """Accents misread by the OCR, corrected with the dictionaries alone.
+def _letters(word):
+    """Letters of ``word`` after an elided article or pronoun (« d'informatlon »: 11)."""
+    return sum(c.isalpha() for c in re.sub(r"^[^\W\d_]{1,3}['’]", "", word))
+
+
+def confusion_variants(word):
+    """Forms of ``word`` with one usual OCR confusion undone (« informatlon » → « information »)."""
+    variants = set()
+    for wrong, right in _CONFUSIONS + _DIGIT_CONFUSIONS:
+        start = word.find(wrong)
+        while start != -1:
+            variants.add(word[:start] + right + word[start + len(wrong):])
+            start = word.find(wrong, start + 1)
+    variants.discard(word)
+    return variants
+
+
+_MIXED = re.compile(r"(?<![\w'’])[^\W_]*[^\W\d_][^\W_]*(?![\w'’])")
+_COMPOUND = re.compile(r"(?<![\w'’-])[^\W\d_]+(?:['’][^\W\d_]+)*(?:-[^\W\d_]+(?:['’][^\W\d_]+)*)+(?![\w'’-])")
+
+
+def _with_digit(text):
+    """Words of three letters or more with one digit inside (« c0mpte », « fi1iale »)."""
+    return {w for w in _MIXED.findall(text)
+            if sum(c.isdigit() for c in w) == 1 and sum(c.isalpha() for c in w) >= 3 and not w[0].isdigit()
+            and not w[-1].isdigit()}
+
+
+def _may_be_changed(word, text):
+    """A word with a capital is a name, left as it is, unless each of its
+    occurrences starts a sentence (« Élle est », « Auçune place ») or it
+    carries an accent that French never uses (« Comíté »).  « Le Châble »,
+    « de Sâles » and « Zürich » stay."""
+    if not word[:1].isupper():
+        return True
+    if any(char in _FOREIGN_ACCENTS for char in word.lower()):
+        return True
+    starts = [m.start() for m in _whole_word(word).finditer(text)]
+    return bool(starts) and all(_starts_sentence(text[:start]) for start in starts)
+
+
+def repair_words(texts, known_words, sure_words=()):
+    """Words misread by the OCR, corrected with the dictionaries alone.
 
     A word unknown to the dictionaries (selected like the words sent to the
-    LLM: no acronym, no name introduced by a title) is replaced, at all its
-    occurrences, when exactly one form with one accent changed is known:
-    « survéillance » → « surveillance », « n'à » → « n'a », « Auçune » →
-    « Aucune ».  Nothing is done when two forms are possible (« dü »: « du »
-    or « dû »).  A word written with a capital only becomes an ordinary word
-    (known in lower case too), never another name: « Zürich » stays.
-    On the bench: 8 words corrected on the 8 most degraded pages, 88
-    corrections with the other PaddleOCR settings measured, none wrong.
+    LLM: no acronym, no name introduced by a title), not read with certainty
+    (``sure_words``: the words of lines scored CERTAIN_SCORE or more), is
+    replaced at all its occurrences when exactly one form at one change is
+    known: one accent changed (« survéillance » → « surveillance », « n'à »
+    → « n'a », « Auçune » → « Aucune ») or one usual OCR confusion undone
+    (« informatlon » → « information », « rendez-yous » → « rendez-vous »,
+    « elassé » → « classé », « c0mpte » → « compte »).  Nothing is done when
+    two forms are possible (« dü »: « du » or « dû »).  A capitalised word
+    is a name and stays (« Le Châble », « Sâles », « Zürich », « Nadla »)
+    unless it starts a sentence at each of its occurrences or carries an
+    accent foreign to French; it then only becomes an ordinary word (known
+    in lower case too).
     Returns ``(texts, {wrong: right})``.
     """
     if known_words is None:
         return texts, {}
     whole = "\n".join(texts)
     words = set(words_of(whole))
-    known = known_words(words)
+    compounds = set(_COMPOUND.findall(whole))   # « rendez-yous »: hunspell checks the whole
+    known = known_words(words | compounds)
     if known is None:
         return texts, {}
-    variants = {word: accent_variants(word) for word in suspicious_words(whole, words - set(known))}
+    candidates = [w for w in suspicious_words(whole, words - set(known)) if _may_be_changed(w, whole)]
+    candidates += sorted(w for w in (compounds - set(known)) | _with_digit(whole)
+                         if _may_be_changed(w, whole) and not _is_protected(w))
+    variants = {word: accent_variants(word) | (confusion_variants(word) if _letters(word) >= CONFUSION_MIN_LETTERS
+                                               else set())
+                for word in candidates if word not in sure_words}
     asked = set().union(*variants.values()) if variants else set()
     asked |= {form.lower() for form in asked if form[:1].isupper()}
     found = (known_words(asked) or set()) if asked else set()
@@ -112,6 +177,9 @@ def repair_accents(texts, known_words):
     pattern = re.compile(r"(?<![\w'’-])(" + "|".join(re.escape(w) for w in sorted(fixes, key=len, reverse=True))
                          + r")(?![\w'’-])")
     return [pattern.sub(lambda m: fixes[m.group(1)], text) for text in texts], fixes
+
+
+repair_accents = repair_words  # name of 1.1.0
 
 
 def reconstruct_layout(texts, boxes, scores, polys=None, width=0, height=0):

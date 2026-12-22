@@ -174,8 +174,112 @@ class FurnitureTest(unittest.TestCase):
         second = raw_page(self.BODY)
         self.assertTrue(text_of(first, second)[0].startswith("Rapport annuel de la direction"))
 
+    # -- 1.1.1: real text in the bands stays ---------------------------------
+
+    def test_a_row_of_figures_at_the_bottom_stays(self):
+        rows = [("Année", "Dossiers", "Familles"), ("2024", "352", "298"), ("2025", "412", "344")]
+        lines = list(self.BODY)
+        for k, row in enumerate(rows):
+            lines += [(300, 3110 + 60 * k, row[0]), (900, 3110 + 60 * k, row[1]), (1500, 3110 + 60 * k, row[2])]
+        analysed, texts = ocr_core.build_pages([raw_page(lines)])
+        self.assertIn("Année\tDossiers\tFamilles\n2024\t352\t298\n2025\t412\t344", texts[0])
+        self.assertEqual(analysed[0].furniture, [])
+
+    def test_a_year_alone_at_the_top_stays(self):
+        page = raw_page([(1100, 250, "2026")] + self.BODY + [(300, 3200, "Sion, 12/2025")])
+        self.assertTrue(text_of(page)[0].startswith("2026\n"))
+
+    def test_footnotes_that_differ_by_their_numbers_stay(self):
+        for notes in (("1 Ibid., p. 12.", "2 Ibid., p. 14."),
+                      ("1 Voir l'annexe 2 du rapport.", "2 Voir l'annexe 3 du rapport.")):
+            pages = [raw_page(self.BODY + [(300, 3150, note)]) for note in notes]
+            texts = text_of(*pages)
+            for text, note in zip(texts, notes):
+                self.assertTrue(text.rstrip().endswith(note), (note, text))
+        # A note whose only number follows the pages stays too when the
+        # page footer is below it (it is not the line closest to the edge).
+        pages = [raw_page(self.BODY + [(300, 3150, f"{n} Ibid."), (1200, 3380, f"- {n} -")]) for n in (1, 2)]
+        texts = text_of(*pages)
+        self.assertTrue(texts[0].rstrip().endswith("1 Ibid.") and texts[1].rstrip().endswith("2 Ibid."), texts)
+        self.assertNotIn("- 1 -", texts[0])
+
+    def test_bare_page_numbers_must_follow_the_pages(self):
+        # « 7 », « 8 », « 9 »: printed numbers of pages 1-3 (offset 6), removed;
+        # a figure alone above the page number on page 2 stays.
+        pages = [raw_page(self.BODY + [(1200, 3380, str(n + 6))]) for n in (1, 2, 3)]
+        pages[1] = raw_page(self.BODY + [(300, 3200, "412"), (1200, 3380, "8")])
+        analysed, texts = ocr_core.build_pages(pages)
+        self.assertEqual([page.furniture_lines for page in analysed],
+                         [[("7", "number")], [("8", "number")], [("9", "number")]])
+        self.assertTrue(texts[1].rstrip().endswith("412"), texts[1])
+
+    def test_running_footer_numbered_on_two_pages(self):
+        footer = "Bulletin du Cercle des aînés – n° 47"
+        pages = [raw_page(self.BODY + [(300, 3380, footer), (2100, 3380, str(n))]) for n in (1, 2)]
+        analysed, texts = ocr_core.build_pages(pages)
+        for text in texts:
+            self.assertNotIn("Bulletin", text)
+        self.assertEqual(analysed[0].furniture_lines, [(footer + " 1", "running")])
+
+    def test_a_body_line_in_the_band_is_not_a_running_line(self):
+        # The last line of the body reaches the bottom band, on both pages:
+        # it follows the text without a blank, it is not a footer.
+        ending = "Le conseil d'administration remercie tous les collaborateurs."
+        pages = [raw_page(paragraph(300, 2900, LONG) + [(300, 3140, ending), (1200, 3380, f"- {n} -")])
+                 for n in (1, 2)]
+        for text in text_of(*pages):
+            self.assertIn("remercie tous les collaborateurs", text)
+
+
+RAGGED = [  # a paragraph aligned on the left only (« en drapeau »)
+    "Le comité a décidé de remplacer la chaudière de la salle de gym, une installation datant de",
+    "1974 et permettant à peine de chauffer la salle à",
+    "16 degrés en hiver. Les travaux auront lieu du 3 au 21 août, à un moment où la salle est peu",
+    "utilisée. Le coût de 48 000 francs est couvert à 60 % par la commune de",
+    "Montagnier et à 40 % par le fonds de rénovation ; merci à M. Favre et à",
+    "la Municipalité pour leur soutien. Il y a 12 ans, en 2014, la toiture avait été refaite",
+    "de la même manière, et le chantier n'avait duré que deux semaines, sans fermer la salle, et",
+    "le comité espère faire aussi bien cette fois.",
+]
+
+
+def ragged_paragraph(x, y, lines, right=1900, pitch=60):
+    """Ragged paragraph: the first line is full; the others end leaving just
+    a bit more room than the next first word seems to need (a short word, a
+    number, a name), so that the width test alone would cut them."""
+    widths = [CHAR * len(lines[-1])]
+    for k in range(len(lines) - 2, 0, -1):
+        following_width = widths[0] / len(lines[k + 1])
+        word = lines[k + 1].split()[0]
+        widths.insert(0, right - (len(word) + 2) * following_width - 15)
+    widths.insert(0, right)
+    return [(x, y + k * pitch, text, 0.98, width) for k, (text, width) in enumerate(zip(lines, widths))]
+
 
 class StructureTest(unittest.TestCase):
+    def test_ragged_paragraph_is_one_paragraph(self):
+        lines = [(300, 500, "Le mot de la présidente", 0.98, CHAR * 30)] + ragged_paragraph(300, 600, RAGGED)
+        lines.append((300, 600 + 8 * 60, "Bonne lecture à toutes et à tous !"))
+        text = text_of(raw_page(lines))[0]
+        self.assertEqual(text.rstrip(), "Le mot de la présidente\n\n" + " ".join(RAGGED) + "\n\nBonne lecture à toutes et à tous !")
+
+    def test_list_whose_dashes_the_scan_lost(self):
+        # PaddleOCR does not see « – » bullets: the items start a bit right
+        # of the text and in lower case, and the first one lost its « ; ».
+        # Items stay apart; an item on two lines stays whole.
+        intro = "Les contrôles ont mis en évidence les faiblesses suivantes, classées par priorité :"
+        items = ["documentation incomplète de l'origine des fonds de 12 dossiers privés",
+                 "délais de traitement des alertes supérieurs à 30 jours dans 8 % des cas ;",
+                 "formation annuelle non suivie par 23 collaborateurs au 30 novembre 2025, malgré",
+                 "trois rappels."]
+        lines = [(300, 500, intro, 0.98, 1600)]
+        lines += [(340, 560 + 60 * k, text) for k, text in enumerate(items)]
+        lines.append((300, 860, "Ces constats ont été discutés avec les responsables des unités."))
+        text = text_of(raw_page(lines))[0]
+        self.assertEqual([line for line in text.splitlines() if line],
+                         [intro, items[0], items[1], f"{items[2]} {items[3]}",
+                          "Ces constats ont été discutés avec les responsables des unités."])
+
     def test_paragraphs_are_joined_and_separated(self):
         lines = paragraph(300, 600, LONG) + paragraph(300, 900, LONG[:2])
         text = text_of(raw_page(lines))[0]
@@ -243,6 +347,89 @@ class StructureTest(unittest.TestCase):
         text = text_of(raw_page([title] + left + right + end))[0]
         order = [w for w in text.split() if w in ("Rapport", "gauche", "droite", "présent")]
         self.assertEqual(order, ["Rapport"] + ["gauche"] * 8 + ["droite"] * 8 + ["présent"])
+
+    # -- 1.1.1 ---------------------------------------------------------------
+
+    def test_narrow_side_column_whose_lines_run_on(self):
+        # An agenda in a side column of 18 % of the text width, beside the
+        # main article: read column after column, not as a table.
+        side = ["Agenda", "12 janvier : apéritif", "de nouvel an.", "29 janvier : séance", "d'information.",
+                "6 février : sortie", "à raquettes."]
+        main = paragraph(820, 400, LONG + LONG[:3])
+        lines = [(300, 400 + 60 * k, text) for k, text in enumerate(side)] + main
+        text = text_of(raw_page(lines))[0]
+        self.assertNotIn("\t", text)
+        self.assertTrue(text.startswith("Agenda\n\n12 janvier : apéritif de nouvel an.\n\n29 janvier : séance "
+                                        "d'information.\n\n6 février : sortie à raquettes.\n\nLe présent rapport"),
+                        text)
+
+    def test_numbered_list_with_a_lost_number_is_reported(self):
+        items = ["1. La salle est louée aux sociétés locales.", "2. Les demandes sont adressées au greffe.",
+                 "La location suit l'ordre des demandes.", "4. Le tarif est fixé par la Municipalité.",
+                 "5. La vaisselle cassée est facturée."]
+        lines = [(300, 500 + 90 * k, text) for k, text in enumerate(items)]
+        pages, _texts = ocr_core.build_pages([raw_page(lines)])
+        self.assertEqual(ocr_layout.numbering_gaps(pages), [(0, [3])])
+        # Complete lists, a list that starts again, numbers on the next page: nothing.
+        second = raw_page([(300, 500, "6. Le présent règlement entre en vigueur."), (300, 600, "1. Annexe.")])
+        items[2] = "3. La location suit l'ordre des demandes."
+        pages, _texts = ocr_core.build_pages([raw_page([(300, 500 + 90 * k, t) for k, t in enumerate(items)]),
+                                              second])
+        self.assertEqual(ocr_layout.numbering_gaps(pages), [])
+
+    def test_where_a_lost_list_number_is_searched(self):
+        # Hanging list: number, wide blank, text.  « 3. » was lost: it is
+        # searched between the lines of « 2. » and « 4. », across the left
+        # edge of the numbers, in the frame of the page image.
+        lines = []
+        for k, (number, text) in enumerate([("1.", "La salle est louée aux sociétés locales."),
+                                            ("2.", "Les demandes sont adressées au greffe."),
+                                            (None, "La location suit l'ordre des demandes."),
+                                            ("4.", "Le tarif est fixé par la Municipalité.")]):
+            if number:
+                lines.append((300, 500 + 120 * k, number))
+            lines.append((500, 500 + 120 * k, text))
+        for skew in (0.0, 1.5, -2.5):
+            pages, texts = ocr_core.build_pages([raw_page(lines, skew=skew)])
+            self.assertIn("2. Les demandes sont adressées au greffe.\n", texts[0], "a list, not a table")
+            [(page, style, missing, (x1, y1, x2, y2))] = ocr_layout.lost_number_areas(pages)
+            self.assertEqual((page, style, missing), (0, ".", [3]))
+            # The box « 3. » would have on the image, and the start of its text.
+            whole = raw_page(lines + [(300, 740, "3.")], skew=skew)
+            lost, text = whole["boxes"][-1], whole["boxes"][4]
+            self.assertTrue(x1 <= lost[0] and lost[2] <= x2 < text[0], (x1, x2, lost, text))
+            self.assertTrue(y1 <= lost[1] and lost[3] <= y2, (y1, y2, lost))
+
+    def test_list_number_read_with_a_speck_as_second_dot(self):
+        self.assertEqual(ocr_layout.clean_box_text("7.. Un état des lieux est établi."),
+                         "7. Un état des lieux est établi.")
+        self.assertEqual(ocr_layout.clean_box_text("7.."), "7.")
+        self.assertEqual(ocr_layout.clean_box_text("Et puis..."), "Et puis...")
+        self.assertEqual(ocr_layout.clean_box_text("12..."), "12...")
+
+    def test_speck_read_as_a_full_stop_after_an_article(self):
+        """« de », « la », « les »… are always followed by a word: a dot there is a speck."""
+        clean = ocr_layout.clean_box_text
+        self.assertEqual(clean("avec l'aide de.M. Jérôme Cuendet"), "avec l'aide de M. Jérôme Cuendet")
+        self.assertEqual(clean("en accord avec la direction de. la Fondation."),
+                         "en accord avec la direction de la Fondation.")
+        self.assertEqual(clean("la.liste des immeubles"), "la liste des immeubles")
+        self.assertEqual(clean("fermée à 22 h sur la."), "fermée à 22 h sur la")
+        for kept in ("Prenez-les. Puis sortez.", "jean.de.la.fontaine@exemple.ch", "voir de.wikipedia.org",
+                     "www.le.ch", "De. la", "et... puis", "Sion, le 12 mars."):
+            self.assertEqual(clean(kept), kept)
+
+    def test_two_column_key_value_table_stays_a_table(self):
+        rows = [("Nom", "Dupuis"), ("Prénom", "Anne"), ("Adresse", "Chemin des Vignes 4, 1800 Vevey"),
+                ("Téléphone", "021 555 12 34"), ("Courriel", "anne.dupuis@exemple.ch"),
+                ("Date de naissance", "3 février 1961")]
+        lines = paragraph(300, 400, LONG[:2])
+        for k, (key, value) in enumerate(rows):
+            lines += [(300, 700 + 60 * k, key), (900, 700 + 60 * k, value)]
+        text = text_of(raw_page(lines))[0]
+        self.assertIn("Nom\tDupuis\nPrénom\tAnne\nAdresse\tChemin des Vignes 4, 1800 Vevey\n"
+                      "Téléphone\t021 555 12 34\nCourriel\tanne.dupuis@exemple.ch\n"
+                      "Date de naissance\t3 février 1961", text)
 
 
 class LineEndTest(unittest.TestCase):

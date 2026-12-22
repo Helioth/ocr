@@ -54,6 +54,8 @@ LOADING_ID = "__loading__"
 SEPARATOR_ID = "__separator__"
 KILL_DELAY_MS = 8000
 CLOSE_WAIT_S = 3
+LIST_ROWS = 6              # documents visible in the list without scrolling
+LOG_LINES = 6              # journal lines visible without scrolling
 WORK_ROOT = CACHE_DIR / "work"
 LLM_TOOLTIP = (
     "Un modèle Ollama local peut relire les mots que les dictionnaires ne connaissent pas "
@@ -131,7 +133,11 @@ def model_entries(details):
     """
     def size(model):
         value = model.get("parameters")
-        return "" if value is None else ", " + ocr_core.french_number(value) + " milliards de paramètres"
+        if value is None:
+            return ""
+        number = ocr_core.french_number(value)
+        # French: « milliard » stays singular below 2 (« 0,8 milliard », « 1,0 milliard »).
+        return f", {number} {'milliard' if float(number.replace(',', '.')) < 2 else 'milliards'} de paramètres"
 
     general, other = [], []
     for model in details:
@@ -206,11 +212,12 @@ def markdown_to_buffer(buffer, text):
 class OcrWindow(Gtk.Window):
     def __init__(self, initial_files=()):
         super().__init__(title=f"{APP_NAME} {APP_VERSION}")
-        self.set_default_size(820, 720)
+        self.set_default_size(820, 800)
         self._set_icons()
         self.settings = load_settings()
-        self.process = None
-        self.run_state = None
+        self.process = None             # the pipeline process of the batch (ocr_pipeline.py --serve)
+        self.server_stderr = collections.deque(maxlen=25)
+        self.run_state = None           # the document in progress
         self.batch = None
         self.timer_id = None
         self.kill_id = None
@@ -273,9 +280,13 @@ class OcrWindow(Gtk.Window):
         documents_label.set_xalign(0)
         documents_label.set_mnemonic_widget(self.tree)
         page.pack_start(documents_label, False, False, 0)
-        scroller = Gtk.ScrolledWindow(min_content_height=120, shadow_type=Gtk.ShadowType.IN)
-        scroller.add(self.tree)
-        page.pack_start(scroller, False, True, 0)
+        # At least LIST_ROWS rows visible; the list grows with the window, like the journal.
+        layout = self.tree.create_pango_layout("Ag")
+        row_height = layout.get_pixel_size()[1] + 10
+        self.list_scroller = Gtk.ScrolledWindow(min_content_height=(LIST_ROWS + 1) * row_height + 8,
+                                                shadow_type=Gtk.ShadowType.IN)
+        self.list_scroller.add(self.tree)
+        page.pack_start(self.list_scroller, True, True, 0)
 
         list_actions = Gtk.Box(spacing=8)
         self.add_button = Gtk.Button.new_with_mnemonic("_Ajouter…")
@@ -334,7 +345,8 @@ class OcrWindow(Gtk.Window):
             "Utiliser le texte _intégré aux PDF numériques (exact et immédiat) au lieu de l'OCR")
         self.text_layer_check.set_tooltip_text(
             "Un PDF créé par un logiciel (pas numérisé) contient déjà son texte exact : il est repris "
-            "tel quel, page par page. Le texte d'un OCR précédent (couche invisible) n'est pas repris.")
+            "tel quel, page par page. Une page numérisée (image pleine page) est toujours relue par l'OCR, "
+            "même si elle contient du texte (tampon, OCR d'un copieur ou d'un logiciel précédent).")
         self.text_layer_check.set_active(self.settings.get("use_text_layer", True))
         grid.attach(self.text_layer_check, 1, 2, 2, 1)
 
@@ -394,7 +406,9 @@ class OcrWindow(Gtk.Window):
         self.log_buffer.create_tag("error", foreground="#c01c28", weight=Pango.Weight.BOLD)
         self.log_buffer.create_tag("success", foreground="#26a269", weight=Pango.Weight.BOLD)
         self.log_end = self.log_buffer.create_mark("end", self.log_buffer.get_end_iter(), False)
-        scroller = Gtk.ScrolledWindow()
+        # At least LOG_LINES lines of the journal visible, whatever the number of documents.
+        line_height = self.log_view.create_pango_layout("Ag").get_pixel_size()[1]
+        scroller = Gtk.ScrolledWindow(min_content_height=LOG_LINES * line_height + 8)
         scroller.add(self.log_view)
         frame.add(scroller)
         page.pack_start(frame, True, True, 0)
@@ -831,42 +845,68 @@ class OcrWindow(Gtk.Window):
         self._start_next()
 
     def _start_next(self):
+        """Send the next document to the pipeline process of the batch.
+
+        One process converts all the documents of a batch (``--serve``: a
+        JSON line per document on its input), so that PaddleOCR is loaded
+        once; it is started again only if it stopped (crash).  The password
+        of a document travels in its request, never on a command line nor in
+        the log.
+        """
         batch = self.batch
-        if not batch["plan"]:
+        if batch is None:
+            return
+        if not batch["plan"] or batch["cancelled"]:
             self._batch_finished()
             return
         path, output, password = batch["plan"].popleft()
-        command = [batch["python"], str(pipeline_script()), str(path), "--json", "--output", str(output),
-                   *batch["options"]]
-        if output.exists():
-            command.append("--overwrite")  # confirmed in _plan()
+        if self.process is None and not self._start_server():
+            self._set_state(path, FAILED)
+            batch["failed"].append((path, f"Lancement impossible : {batch['launch_error']}"))
+            batch["finished"] += 1
+            GLib.idle_add(self._start_next)
+            return
+        process = self.process
+        job = {"input": str(path), "output": str(output), "overwrite": output.exists(),  # confirmed in _plan()
+               "password": password}
+        with batch["log_lock"]:
+            batch["log_file"].write(f"# {time.strftime('%Y-%m-%d %H:%M:%S')} — {path} → {output}"
+                                    + (" (avec mot de passe)" if password else "") + "\n")
+            batch["log_file"].flush()
+        self.server_stderr.clear()
+        self.run_state = {"path": path, "output": output, "password": password, "started": time.monotonic(),
+                          "result": None, "error": None, "reason": None, "workdir": None,
+                          "cancelling": batch["cancelled"], "stderr": self.server_stderr, "process": process,
+                          "finished": False}
+        self._set_state(path, RUNNING)
+        self.log(f"{self._document_prefix()}{path}")
+        self._update_buttons()
+        try:
+            process.stdin.write((json.dumps(job, ensure_ascii=False) + "\n").encode("utf-8"))
+            process.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError):
+            pass  # the process has stopped: _server_exited reports it for this document
+
+    def _start_server(self):
+        """Start the pipeline process of the batch; False if it cannot be launched."""
+        batch = self.batch
+        command = [batch["python"], str(pipeline_script()), "--serve", "--json", *batch["options"]]
         environment = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
-        if password:
-            environment["OCR_PDF_PASSWORD"] = password  # never on the command line nor in the log
         with batch["log_lock"]:
             batch["log_file"].write(f"# {time.strftime('%Y-%m-%d %H:%M:%S')} — {' '.join(command)}\n")
             batch["log_file"].flush()
         try:
-            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=subprocess.PIPE, cwd=str(ROOT), start_new_session=True,
                                        env=environment)
         except OSError as exc:
-            self._set_state(path, FAILED)
-            batch["failed"].append((path, f"Lancement impossible : {exc}"))
-            batch["finished"] += 1
-            GLib.idle_add(self._start_next)
-            return
+            batch["launch_error"] = exc
+            return False
         self.process = process
-        self.run_state = {"path": path, "output": output, "password": password, "started": time.monotonic(),
-                          "result": None, "error": None, "reason": None, "workdir": None,
-                          "cancelling": batch["cancelled"], "stderr": collections.deque(maxlen=25)}
-        self._set_state(path, RUNNING)
-        self.log(f"{self._document_prefix()}{path}")
-        self._update_buttons()
-
-        state = self.run_state
+        self.server_stderr = collections.deque(maxlen=25)
         readers = [threading.Thread(target=self._read_protocol, args=(process, batch), daemon=True),
-                   threading.Thread(target=self._read_stderr, args=(process, state, batch), daemon=True)]
+                   threading.Thread(target=self._read_stderr, args=(process, self.server_stderr, batch),
+                                    daemon=True)]
         for reader in readers:
             reader.start()
 
@@ -874,9 +914,33 @@ class OcrWindow(Gtk.Window):
             for reader in readers:
                 reader.join()
             code = process.wait()
-            GLib.idle_add(self._finished, process, code)
+            GLib.idle_add(self._server_exited, process, code)
 
         threading.Thread(target=waiter, daemon=True).start()
+        return True
+
+    def _stop_server(self):
+        """End of the batch: the end of its input stops the pipeline process."""
+        process, self.process = self.process, None
+        if process is not None:
+            try:
+                process.stdin.close()
+            except (BrokenPipeError, OSError):
+                pass
+
+    def _server_exited(self, process, code):
+        """The pipeline process stopped: by itself after the batch, or during a
+        document (cancelled, killed, crash): that document is then finished."""
+        try:
+            process.stdin.close()
+        except (BrokenPipeError, OSError):
+            pass
+        if process is self.process:
+            self.process = None
+        state = self.run_state
+        if not self.closed and state is not None and state["process"] is process and not state["finished"]:
+            self._finished(process, code)
+        return False
 
     def _document_prefix(self):
         batch = self.batch
@@ -898,21 +962,23 @@ class OcrWindow(Gtk.Window):
             GLib.idle_add(self._handle_event, process, event)
         process.stdout.close()
 
-    def _read_stderr(self, process, state, batch):
+    def _read_stderr(self, process, lines, batch):
         for raw in iter(process.stderr.readline, b""):
             line = raw.decode("utf-8", "replace").rstrip()
             with batch["log_lock"]:
                 batch["log_file"].write(line + "\n")
             if line.strip():
-                state["stderr"].append(line)
+                lines.append(line)
         process.stderr.close()
 
     def _handle_event(self, process, event):
-        if process is not self.process:
+        state = self.run_state
+        if self.closed or state is None or state["process"] is not process or state["finished"]:
             return False
         kind = event.get("type")
-        state = self.run_state
-        if kind == "log":
+        if kind == "idle":  # the document is finished, the process waits for the next one
+            self._finished(process, 0 if state["result"] else 1)
+        elif kind == "log":
             self.log(str(event.get("message", "")), event.get("level", "info"))
         elif kind == "stage":
             step = f"étape {event.get('number')}/{event.get('total')}"
@@ -944,10 +1010,10 @@ class OcrWindow(Gtk.Window):
 
     def _finished(self, process, code):
         """One document is finished: record its result, then go on with the next one."""
-        if process is not self.process:
-            return False
         state, batch = self.run_state, self.batch
-        self.process = None
+        if state is None or state["process"] is not process or state["finished"]:
+            return False
+        state["finished"] = True
         if self.kill_id:
             GLib.source_remove(self.kill_id)
             self.kill_id = None
@@ -1021,6 +1087,7 @@ class OcrWindow(Gtk.Window):
         batch = self.batch
         self.batch = None
         self.run_state = None
+        self._stop_server()
         batch["log_file"].close()
         self.spinner.stop()
         elapsed = format_duration(time.monotonic() - batch["started"])
@@ -1089,7 +1156,7 @@ class OcrWindow(Gtk.Window):
         self.batch["cancelled"] = True
         self.stage_label.set_text("Annulation…")
         self.log("Annulation demandée…", "warning")
-        if self.process is None:
+        if self.process is None or self.run_state is None or self.run_state["finished"]:
             return
         self.run_state["cancelling"] = True
         self._signal(signal.SIGTERM)
@@ -1124,9 +1191,9 @@ class OcrWindow(Gtk.Window):
             except subprocess.TimeoutExpired:
                 self._signal(signal.SIGKILL)
                 process.wait()
-            if process.returncode != 0:
+            if process.returncode != 0 and state is not None:
                 self._remove_abandoned_workdir(state)
-        self.process = None  # the window is closing: ignore the late events
+        self.process = self.run_state = None  # the window is closing: ignore the late events
         return False
 
     @staticmethod

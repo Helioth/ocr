@@ -3,11 +3,11 @@
 
 Run with the PaddleOCR venv Python:
     nice -n 19 ~/paddleocr/.venv/bin/python bench/collect_raw.py --out RESULTS [--levels moyen,fort]
-        [--docs A,B] [--variant final] [--threads 4]
+        [--docs A,B] [--variant v111] [--threads 4]
 
 Each page is rendered as the tool renders it (pdftoppm, 300 DPI, no other
 pre-processing) and given to PaddleOCR with the tool's settings (variant
-« final », the default) or with the settings of an older variant, for
+« v111 », the default; « final » is the 1.1.0 one) or with the settings of an older variant, for
 comparisons.  RESULTS/<variant>/<pdf stem>/page-N.json receives the texts,
 boxes, polygons, scores, page orientation angle and image size: the same
 data as « ocr_pipeline.py --raw-dir », so that a new layout algorithm is
@@ -28,26 +28,31 @@ sys.path.insert(0, str(BENCH.parent))
 
 BASE = dict(use_doc_orientation_classify=False, use_doc_unwarping=False, use_textline_orientation=False, lang="fr")
 VARIANTS = {
-    # settings of OCR 1.1.0 (ocr_pipeline.PADDLE_SETTINGS)
+    # settings of OCR 1.1.1 (ocr_pipeline.PADDLE_SETTINGS), page orientation checked (ocr_pipeline.read_page)
+    "v111": dict(use_doc_orientation_classify=True, text_det_limit_type="max", text_det_limit_side_len=1920,
+                 text_det_thresh=0.2, text_det_box_thresh=0.45),
+    # settings of OCR 1.1.0
     "final": dict(use_doc_orientation_classify=True, text_det_limit_type="max", text_det_limit_side_len=1920),
     # settings of OCR 1.0.6 (without its OCRmyPDF pre-processing)
     "v106": {},
     "fullres_orient": dict(use_doc_orientation_classify=True),
+    # OCR 1.1.1 trials: small isolated marks (list numbers, note numbers) at the 1 920 px limit
+    "lim2240": dict(use_doc_orientation_classify=True, text_det_limit_type="max", text_det_limit_side_len=2240),
+    "lim2560": dict(use_doc_orientation_classify=True, text_det_limit_type="max", text_det_limit_side_len=2560),
+    "lowthr": dict(use_doc_orientation_classify=True, text_det_limit_type="max", text_det_limit_side_len=1920,
+                   text_det_thresh=0.2, text_det_box_thresh=0.45),
 }
 
 
-def raw_page(page, seconds):
-    """JSON-ready raw result of one PaddleOCR page (see ocr_pipeline.raw_result)."""
-    import ocr_pipeline
-    return dict(ocr_pipeline.raw_result(page), seconds=round(seconds, 2))
+CHECKED = {"v111"}  # variants whose page orientation is checked, as the tool does
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True)
-    parser.add_argument("--variant", default="final", choices=sorted(VARIANTS))
+    parser.add_argument("--variant", default="v111", choices=sorted(VARIANTS))
     parser.add_argument("--levels", default="propre,leger,moyen,fort,tourne")
-    parser.add_argument("--docs", default="A,B,C,D")
+    parser.add_argument("--docs", default="A,B,C,D,K,L,M")
     parser.add_argument("--corpus", default=str(BENCH / "corpus"))
     parser.add_argument("--threads", type=int, default=int(os.environ.get("BENCH_THREADS", "4")))
     parser.add_argument("--skip-existing", action="store_true")
@@ -56,6 +61,7 @@ def main():
             if p.stem.split("_")[0] in args.docs.split(",") and p.stem.rsplit("_", 1)[1] in args.levels.split(",")]
     os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
     from paddleocr import PaddleOCR
+    import ocr_pipeline
     params = dict(BASE, **VARIANTS[args.variant], cpu_threads=args.threads)
     ocr = PaddleOCR(**params)
     print(f"PaddleOCR {params}", flush=True)
@@ -68,11 +74,14 @@ def main():
             subprocess.run(["pdftoppm", "-r", "300", str(pdf), f"{folder}/page"], check=True)
             for n, png in enumerate(sorted(Path(folder).glob("page-*.ppm")), 1):
                 started = time.monotonic()
-                result = ocr.predict(str(png))
-                seconds = time.monotonic() - started
-                data = raw_page(result[0], seconds)
+                if args.variant in CHECKED:
+                    data = ocr_pipeline.read_page(ocr.predict, png)
+                else:
+                    data = ocr_pipeline.raw_result(ocr.predict(str(png))[0])
+                data["seconds"] = round(time.monotonic() - started, 2)
                 (target / f"page-{n}.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-                print(f"{pdf.stem} p{n}: {seconds:.1f} s, {len(data['texts'])} lines, angle {data['angle']}",
+                print(f"{pdf.stem} p{n}: {data['seconds']:.1f} s, {len(data['texts'])} lines, angle {data['angle']}"
+                      f"{', turn of %s° rejected' % data['rejected_angle'] if data.get('rejected_angle') else ''}",
                       flush=True)
         (target / "done").write_text("")
 

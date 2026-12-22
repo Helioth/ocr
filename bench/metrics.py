@@ -15,6 +15,9 @@ Other measures:
   brk_recall   fraction of reference unit boundaries (heading / paragraph / list item /
                table row) where the output has a line break
   brk_prec     fraction of output line breaks that fall on a reference unit boundary
+               (1.1.1: a break is judged next to an aligned word, so a lost « ; » or
+               « : » at the end of a line no longer makes a right break count as wrong;
+               see ``breaks_found``)
   cut_words    « obli- gatoire »-like residues (letter, hyphen, space, lowercase letter)
   footers      footer / page-number lines left in the output
 """
@@ -123,6 +126,43 @@ def hyp_words(text):
     return out
 
 
+BREAK_WINDOW = 3
+
+
+def breaks_found(source, other, mapping):
+    """Count the breaks of ``source`` and how many of them ``other`` also has.
+
+    ``source`` and ``other`` are lists of (word, break after) and ``mapping``
+    aligns source word indexes to other word indexes.  A break after source
+    word i is judged when word i or word i + 1 is aligned: it is found when
+    ``other`` breaks between the aligned neighbours (at most BREAK_WINDOW words
+    apart).  A word lost or misread at the end of a line (« 2026 : » read
+    « 2026 », « 1) » read « 1). ») therefore does not turn a right break into a
+    wrong one, as it did up to 1.1.0, where only breaks on two equal words
+    were judged.
+    """
+    previous, last = [], None
+    for i in range(len(source)):
+        last = mapping.get(i, last)
+        previous.append(last)
+    following, nxt = [None] * len(source), None
+    for i in range(len(source) - 1, -1, -1):
+        nxt = mapping.get(i, nxt)
+        following[i] = nxt
+    total = found = 0
+    for i in range(len(source) - 1):
+        if not source[i][1] or (i not in mapping and i + 1 not in mapping):
+            continue
+        low, high = previous[i], following[i + 1]
+        if low is None or high is None or high <= low:
+            continue
+        total += 1
+        if high - low > BREAK_WINDOW:
+            low, high = (low, low + 1) if i in mapping else (high - 1, high)
+        found += any(other[t][1] for t in range(low, high))
+    return total, found
+
+
 def page_scores(units, hyp, footers=()):
     ref_text = " ".join(units)
     r_chars, h_chars = flat(ref_text), flat(hyp)
@@ -136,18 +176,13 @@ def page_scores(units, hyp, footers=()):
     # structure: align words, compare break flags on matched words
     rw, hw = unit_words(units), hyp_words(hyp)
     sm = difflib.SequenceMatcher(None, [w for w, _ in rw], [w for w, _ in hw], autojunk=False)
-    ref_breaks = hit = hyp_breaks = good = 0
+    to_hyp, to_ref = {}, {}
     for block in sm.get_matching_blocks():
         for k in range(block.size):
-            i, j = block.a + k, block.b + k
-            if i == len(rw) - 1 or j == len(hw) - 1:
-                continue
-            if rw[i][1]:
-                ref_breaks += 1
-                hit += hw[j][1]
-            if hw[j][1]:
-                hyp_breaks += 1
-                good += rw[i][1]
+            to_hyp[block.a + k] = block.b + k
+            to_ref[block.b + k] = block.a + k
+    ref_breaks, hit = breaks_found(rw, hw, to_hyp)
+    hyp_breaks, good = breaks_found(hw, rw, to_ref)
     cut = len(re.findall(r"[^\W\d_]- [a-zà-ÿ]", normalise(hyp)))
     lines = [l.strip() for l in hyp.splitlines() if l.strip()]
     foot = 0

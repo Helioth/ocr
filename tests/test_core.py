@@ -313,7 +313,45 @@ class RepairAccentsTest(unittest.TestCase):
         pages, texts = ocr_core.build_pages([page("Au lièu de la réunion."), page("Le lièu est fixé.", source="pdf")],
                                             self.known)
         self.assertEqual(texts, ["Au lieu de la réunion.\n", "Le lièu est fixé.\n"])
-        self.assertEqual([p.accent_fixes for p in pages], [[("lièu", "lieu")], []])
+        self.assertEqual([p.word_fixes for p in pages], [[("lièu", "lieu")], []])
+
+    # -- 1.1.1 ---------------------------------------------------------------
+
+    def test_names_with_a_french_accent_stay(self):
+        # Swiss place names whose form without accent is a French word
+        # (« chable », « sales »): left as they are, mid-sentence.
+        self.KNOWN = self.KNOWN | {"chable", "sales", "bale", "réunion", "succursale", "départ", "puis",
+                                   "à", "h", "et", "de"}
+        sentence = ("Réunion à la succursale de Sâles. Départ du Châble à 8 h, puis Bâle, Môtiers, Vétroz, "
+                    "Gruyères, Hérémence et Evolène.\n")
+        self.assertEqual(self.repair(sentence), ([sentence], {}))
+
+    def test_line_read_with_certainty_is_left(self):
+        texts, fixes = ocr_core.repair_words(["Au lièu de la réunion.\n"], self.known, sure_words={"lièu"})
+        self.assertEqual(fixes, {})
+        # build_pages: a box scored 1.0 holds no misread letter.
+        page = {"texts": ["Au lièu de la réunion."], "scores": [1.0], "boxes": [[300, 1700, 900, 1750]],
+                "width": 2480, "height": 3508}
+        self.assertEqual(ocr_core.build_pages([page], self.known)[1], ["Au lièu de la réunion.\n"])
+        page["scores"] = [0.97]
+        self.assertEqual(ocr_core.build_pages([page], self.known)[1], ["Au lieu de la réunion.\n"])
+
+    def test_letters_confused_by_the_ocr_are_repaired(self):
+        self.KNOWN = self.KNOWN | {"information", "d'information", "comptabilité", "l'accueil", "rendez-vous",
+                                   "classé", "suppléante", "concernées", "compte", "le", "un", "service"}
+        texts, fixes = self.repair("Le service d'informatlon, la comptabllité et l'accuell.\n",
+                                   "Un rendez-yous, le dossier elassé, la suppiéante, les concermées, "
+                                   "le c0mpte.\n")
+        self.assertEqual(fixes, {"d'informatlon": "d'information", "comptabllité": "comptabilité",
+                                 "l'accuell": "l'accueil", "rendez-yous": "rendez-vous", "elassé": "classé",
+                                 "suppiéante": "suppléante", "concermées": "concernées", "c0mpte": "compte"})
+        self.assertEqual(texts[1], "Un rendez-vous, le dossier classé, la suppléante, les concernées, le compte.\n")
+
+    def test_unknown_names_are_not_confused(self):
+        # « Nadla » is one confusion away from « Nadia », a known name: a
+        # capitalised word mid-sentence is a name and stays.
+        self.KNOWN = self.KNOWN | {"Nadia", "avec", "Morel"}
+        self.assertEqual(self.repair("Il est avec Nadla Morel.\n")[1], {})
 
     def test_known_words_and_missing_dictionaries(self):
         self.assertEqual(self.repair("Le lieu de réunion.\n")[1], {})

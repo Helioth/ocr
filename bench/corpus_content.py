@@ -13,6 +13,13 @@ Block types:
   ("addr", text)          address line at the window-envelope position (right half, left-aligned)
   ("right", text)         right-aligned line (place and date of a letter)
   ("page",)               page break
+Added in OCR 1.1.1 (documents K, L, M):
+  ("side", side_blocks, main_blocks, frac)  narrow left column (frac of the text width) beside a main
+                          column; the truth reads the side column first, then the main one
+  ("hang", label, text)   numbered item with a wide hanging gap (typewriter style)
+  ("note", text)          footnote at the bottom of the current page (small type, above the footer)
+  ("vspace", pt)          vertical space
+A document may set "justify": False (ragged right, the default of word processors).
 A table is ("table", rows, fracs) or ("table", rows, fracs, {"grid": False}) for a table
 without rules.  "header" works like "footer", at the top of the page (excluded from the truth).
 The character « = » marks an optional hyphenation point inside a word.
@@ -256,4 +263,137 @@ DOC_D = {
     ],
 }
 
-DOCUMENTS = [DOC_A, DOC_B, DOC_C, DOC_D]
+
+# ---------------------------------------------------------------------------
+# OCR 1.1.1: three more documents, other fonts and layouts (ragged right text,
+# narrow side column, typewritten hanging list, footnotes, figures at the
+# bottom of a page, a year alone at the top of the first page).
+# ---------------------------------------------------------------------------
+
+DOC_K = {
+    "name": "K_bulletin",
+    "font": "lato", "size_pt": 10.5, "line": 1.3, "after_pt": 7, "list_after_pt": 2,
+    "hyphenate": False, "bullet": "–", "justify": False,
+    "footer": {"left": "Bulletin du Cercle des aînés de Montagnier – n° 47", "right": "{n}"},
+    "blocks": [
+        ("title", "Le Fil d'argent"),
+        ("meta", "Bulletin d'information – décembre 2026"),
+        ("side", [
+            ("h2", "Agenda"),
+            ("p", "8 janvier : loto de la nouvelle année"),
+            ("p", "22 janvier : conférence sur les arnaques au téléphone"),
+            ("p", "5 février : sortie en car à Saint-Maurice"),
+            ("p", "19 février : atelier de cuisine du terroir"),
+        ], [
+            ("h2", "Le mot de la présidente"),
+            ("p", "Chères amies, chers amis, l'année qui s'achève a été riche en rencontres. Nous avons "
+                  "accueilli 23 nouveaux membres et organisé 41 activités, soit 9 de plus qu'en 2025. "
+                  "Merci à chacune et à chacun pour sa fidélité et sa bonne humeur."),
+            ("p", "Le comité a décidé de maintenir la cotisation annuelle à CHF 30.- malgré la hausse "
+                  "des loyers de la salle paroissiale, grâce au don généreux de la commune."),
+        ], 0.21),
+        ("h1", "Rénovation de la salle paroissiale"),
+        ("p", "Les travaux de rénovation de la salle paroissiale se sont terminés à la fin du mois "
+              "d'octobre. Le nouveau chauffage remplace une installation datant de 1974 et permet "
+              "d'économiser environ un tiers de l'énergie. La cuisine a été entièrement refaite et "
+              "les toilettes sont désormais accessibles en fauteuil roulant."),
+        ("p", "La commune a pris en charge 80 % du coût total de CHF 214'000.-, le solde étant "
+              "financé par la paroisse et par la vente de pâtisseries lors du marché de Noël. "
+              "Bravo et merci à toutes les personnes impliquées !"),
+        ("h1", "Transport à la demande"),
+        ("p", "Depuis le 1er novembre, un minibus peut venir vous chercher à domicile pour les "
+              "activités du Cercle. Il suffit d'appeler le 027 555 18 40 au plus tard la veille, "
+              "entre 9 h et 11 h. Le trajet coûte 2 francs, quelle que soit la distance."),
+        ("page",),
+        ("h1", "Sortie d'automne à Sion"),
+        ("p", "Quarante-deux participants ont visité le château de Tourbillon et la basilique de "
+              "Valère le 14 octobre. Le repas de midi, servi au restaurant du Grand-Pont, a été "
+              "très apprécié, en particulier la raclette et les poires à botzi."),
+        ("p", "Les photos de la journée peuvent être consultées au secrétariat ou commandées pour "
+              "50 centimes la pièce."),
+        ("h1", "Rappels"),
+        ("bullet", "les inscriptions aux sorties se font au plus tard dix jours avant la date ;"),
+        ("bullet", "en cas d'annulation, merci de prévenir le secrétariat au plus vite ;"),
+        ("bullet", "les membres de plus de 90 ans sont exonérés de la cotisation."),
+        ("p", "Le comité vous souhaite de belles fêtes de fin d'année et se réjouit de vous retrouver "
+              "en janvier pour le traditionnel loto."),
+        ("sign", "Pour le comité : Monique Zufferey-Rey, présidente"),
+    ],
+}
+
+DOC_L = {
+    "name": "L_reglement",
+    "font": "nimbus_mono", "size_pt": 12, "line": 1.15, "after_pt": 6, "list_after_pt": 6,
+    "hyphenate": False, "bullet": "-", "justify": False,
+    "header": {"center_from2": "- {n} -"},
+    "footer": {},
+    "blocks": [
+        ("title", "Règlement d'utilisation de la salle communale"),
+        ("p", "Le Conseil communal de Montagnier, vu la loi sur les communes, arrête :"),
+        ("hang", "1.", "La salle communale est mise à disposition des sociétés locales, des habitants et, "
+                       "lorsqu'elle est libre, des personnes extérieures à la commune."),
+        ("hang", "2.", "Les demandes de location sont adressées au greffe au moins trente jours avant la "
+                       "date prévue."),
+        ("hang", "3.", "La location est accordée dans l'ordre de réception des demandes ; les manifestations "
+                       "communales ont la priorité."),
+        ("hang", "4.", "Le tarif est de CHF 150.- par jour pour les habitants et de CHF 400.- pour les "
+                       "personnes extérieures ; un acompte de 50 % est perçu à la réservation."),
+        ("hang", "5.", "Les sociétés locales bénéficient de la gratuité pour leur assemblée générale."),
+        ("hang", "6.", "Le locataire prend possession des locaux à 8 h et les rend au plus tard le "
+                       "lendemain à 10 h."),
+        ("hang", "7.", "Un état des lieux est établi avec le concierge à l'entrée et à la sortie."),
+        ("hang", "8.", "La vaisselle manquante ou cassée est facturée au prix coûtant."),
+        ("page",),
+        ("hang", "9.", "La musique amplifiée est interdite après 1 h du matin ; les fenêtres restent "
+                       "fermées dès 22 h."),
+        ("hang", "10.", "Il est interdit de fumer dans les locaux et sur la terrasse couverte."),
+        ("hang", "11.", "Le locataire répond de tout dommage causé aux locaux, au mobilier et aux "
+                        "installations."),
+        ("hang", "12.", "Les déchets sont triés et déposés dans les conteneurs prévus à cet effet."),
+        ("hang", "13.", "En cas de non-respect du présent règlement, la Municipalité peut refuser toute "
+                        "location ultérieure."),
+        ("hang", "14.", "Le présent règlement entre en vigueur le 1er janvier 2027."),
+        ("sign", "Montagnier, le 9 décembre 2026 – Le Conseil communal"),
+    ],
+}
+
+DOC_M = {
+    "name": "M_rapport",
+    "font": "bookman", "size_pt": 10, "line": 1.25, "after_pt": 6, "list_after_pt": 2,
+    "hyphenate": True, "bullet": "•", "margin_b": 240, "footer_y": 3358,
+    "footer": {"left": "Office cantonal de l'aide sociale", "right": "{n}"},
+    "blocks": [
+        ("title", "2026"),
+        ("title", "Rapport d'activité du service d'aide au logement"),
+        ("p", "Le service d'aide au logement a traité cette année un nombre record de demandes. La "
+              "pénurie de logements à loyer modéré, déjà signalée dans le rapport précédent, s'est "
+              "encore aggravée dans les districts de plaine, où le taux de vacance est tombé sous 0,4 %."),
+        ("p", "Les familles monoparentales et les personnes âgées vivant seules restent les plus touchées. "
+              "Pour elles, une hausse de loyer de quelques dizaines de francs suffit souvent à rompre un "
+              "équilibre budgétaire déjà fragile. Le service a donc renforcé ses permanences dans les "
+              "communes de Riaz, Bulle et Vuadens, où les demandes ont le plus augmenté."),
+        ("p", "Les collaborateurs ont suivi une formation sur les nouvelles règles de calcul des aides, "
+              "entrées en vigueur le 1er juillet, qui tiennent compte des charges de chauffage."),
+        ("note", "1 Voir l'annexe 2 du rapport pour le détail par district."),
+        ("page",),
+        ("h1", "Collaboration avec les bailleurs"),
+        ("p", "Une convention a été signée avec trois coopératives d'habitation. Elles réservent au service "
+              "une partie des logements libérés, en échange d'une garantie de paiement des loyers pendant "
+              "les deux premières années du bail."),
+        ("p", "Ce dispositif a permis de reloger 37 ménages, dont 15 qui risquaient une expulsion. Les "
+              "coopératives se déclarent satisfaites et envisagent d'étendre l'accord à leurs nouveaux "
+              "immeubles, dont la construction commencera au printemps."),
+        ("note", "2 Voir l'annexe 3 du rapport pour la liste des immeubles."),
+        ("page",),
+        ("h1", "Chiffres clés"),
+        ("p", "Le tableau ci-dessous compare le nombre de dossiers ouverts et de familles aidées au cours "
+              "des deux derniers exercices."),
+        ("table", [
+            ["Année", "Dossiers", "Familles"],
+            ["2025", "352", "298"],
+            ["2026", "412", "344"],
+        ], [0.40, 0.30, 0.30], {"grid": False, "bottom": True}),
+    ],
+}
+
+DOCUMENTS = [DOC_A, DOC_B, DOC_C, DOC_D, DOC_K, DOC_L, DOC_M]

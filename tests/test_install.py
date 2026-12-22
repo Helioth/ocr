@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ("dirname", "readlink", "mktemp", "cat", "chmod", "mv", "mkdir", "desktop-file-validate",
-         "update-desktop-database", "pdfinfo", "pdftoppm", "pdftotext", "pdffonts")
+         "update-desktop-database", "pdfinfo", "pdftoppm", "pdftotext", "pdffonts", "pdfimages")
 
 
 @unittest.skipUnless(Path("/usr/bin/python3").is_file() and shutil.which("bash"), "bash and /usr/bin/python3 required")
