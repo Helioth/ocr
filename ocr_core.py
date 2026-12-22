@@ -269,12 +269,29 @@ _FRENCH_LETTERS = set("abcdefghijklmnopqrstuvwxyzàâéèêëîïôùûüÿçœ�
 FOREIGN_STAIN_MIN_LETTERS = 5
 # A capitalised word is a name (« Bašić », « Bär », « Kaya »): beyond an
 # accent changed (« Élle » → « Elle »), it is changed (signs foreign to
-# French, OCR confusion) only from this many letters, besides the other
-# conditions (_may_be_changed).  Measured on 240 foreign names with signs:
+# French, OCR confusion) only from this many letters, or into a word of
+# SENTENCE_WORDS, besides the other conditions (_may_be_changed,
+# _name_may_become).  Measured on 240 foreign names with signs:
 # losing them, 14 become a French word (« Bär » → « Bar », « Marín » →
 # « Marin », « Țara » → « Tara », « Siniša » → « Sinisa », a past tense
 # of « siniser »), all of 6 letters or fewer.
 NAME_CHANGE_MIN_LETTERS = 7
+# Grammatical words that start sentences (adverbs, conjunctions,
+# prepositions, pronouns, determiners): a capitalised word misread at the
+# start of a sentence may become one of them whatever its length
+# (« Depuls 2020 » → « Depuis 2020 », « Mals la salle » → « Mais la
+# salle », « Cecl concerne » → « Ceci concerne »), the other conditions
+# being met (_capital_may_change).  A closed list: other words of fewer
+# than NAME_CHANGE_MIN_LETTERS letters may be names.
+SENTENCE_WORDS = frozenset("""
+    afin ailleurs ainsi alors après au aucun aucune aussi autant autour aux avant avec beaucoup bien bref car ce ceci
+    cela celle celles celui certes ces cet cette ceux chacun chaque chez comme comment contre dans de depuis des dès
+    donc dont du durant elle elles en encore enfin ensuite entre environ et eux hier ici il ils jamais je la le les
+    leur leurs lors lorsque mais malgré même moins ni non nos notre nous on or où oui outre par parmi pas pendant
+    peu plus plutôt pour pourquoi pourtant puis puisque quand que quel quelle quelles quels qui quoi rien sans sauf
+    selon seul seule si sinon soit sous souvent sur tant tous tout toute toutes très trop un une vers voici voilà
+    voire vos votre vous
+""".split())
 _STAIN_LETTERS = "abcdefghijklmnopqrstuvwxyzàâéèêëîïôùûç"
 # Canonical combining classes (Unicode) of the signs set above a letter.
 _ABOVE_CLASSES = {214, 216, 228, 230, 232, 234}
@@ -405,15 +422,41 @@ def _with_digit(text):
 def _may_be_changed(word, text):
     """A word with a capital is a name, left as it is, unless each of its
     occurrences may change (_capital_may_change: « Élle est », « Auçune
-    place »).  A capitalised word with signs foreign to French must also
-    have NAME_CHANGE_MIN_LETTERS letters or more.  « Le Châble »,
-    « de Sâles », « Zürich », « Bašić Amra », « Mme Bašić » stay."""
+    place »); what it may become is then limited (_name_may_become).
+    « Le Châble », « de Sâles », « Zürich », « Bašić Amra », « Mme Bašić »
+    stay."""
     if not word[:1].isupper():
         return True
-    if has_foreign_sign(word) and _letters(word) < NAME_CHANGE_MIN_LETTERS:
-        return False
     starts = [m.start() for m in _whole_word(word).finditer(text)]
     return bool(starts) and all(_capital_may_change(text, start, word) for start in starts)
+
+
+def _name_may_become(word, fix):
+    """A capitalised ``word`` starting sentences may become ``fix``: it has
+    NAME_CHANGE_MIN_LETTERS letters or more, or ``fix`` is a grammatical
+    word of SENTENCE_WORDS (« Mals » → « Mais », « Puls » → « Puis »), or
+    only an accent changes (« Élle » → « Elle », « Auçune » → « Aucune »;
+    not a sign foreign to French: « Bär », « Šala », « Kaya » stay)."""
+    if not word[:1].isupper() or _letters(word) >= NAME_CHANGE_MIN_LETTERS or fix.lower() in SENTENCE_WORDS:
+        return True
+    return not has_foreign_sign(word) and fix in accent_variants(word)
+
+
+def _french_accents(word):
+    """For a capitalised word of NAME_CHANGE_MIN_LETTERS letters or more
+    whose only signs foreign to French are accents above a letter that
+    French accents too (« Bátiments »): its forms with French accents in
+    their place (« Bâtiments », « Bàtiments »), else an empty set.  Such a
+    word is a common noun in a title wherever it stands when one of these
+    forms is a French word; a name keeps its accent (« Martínez »,
+    « Sánchez », « Ibáñez »: no French word)."""
+    if not word[:1].isupper() or _letters(word) < NAME_CHANGE_MIN_LETTERS:
+        return set()
+    spots = [letter for letter in word if foreign_base(letter)]
+    if not spots or not all(_sign_above(letter) and any(len(group) > 1 and foreign_base(letter).lower() in group
+                                                        for group in _ACCENT_GROUPS) for letter in spots):
+        return set()
+    return foreign_variants(word)[2]
 
 
 def _capital_may_change(text, start, word):
@@ -469,10 +512,14 @@ def repair_words(texts, known_words, sure_words=()):
     « Zürich », « Nadla », « Bašić ») unless each of its occurrences starts
     a sentence that goes on in lower case (_may_be_changed); beyond an
     accent, a capitalised word (foreign signs, OCR confusion) must have
-    NAME_CHANGE_MIN_LETTERS letters or more.  It then only
-    becomes an ordinary French word (known in lower case to the French
+    NAME_CHANGE_MIN_LETTERS letters or more, or become a grammatical word
+    of SENTENCE_WORDS (« Volci » → « Voici », _name_may_become).  It then
+    only becomes an ordinary French word (known in lower case to the French
     dictionary), and only where it starts such a sentence: each occurrence
-    is checked again.
+    is checked again.  Wherever it stands, a long capitalised word whose
+    foreign signs are accents above a letter French accents too takes the
+    French accent when that gives a French word (« Programme Hópitaux » →
+    « Hôpitaux », _french_accents).
     Returns ``(texts, {wrong: right})``.
     """
     if known_words is None:
@@ -483,17 +530,22 @@ def repair_words(texts, known_words, sure_words=()):
     known = known_words(words | compounds)
     if known is None:
         return texts, {}
-    candidates = [w for w in suspicious_words(whole, words - set(known)) if _may_be_changed(w, whole)]
+    suspicious = suspicious_words(whole, words - set(known))
+    candidates = [w for w in suspicious if _may_be_changed(w, whole)]
     candidates += sorted(w for w in (compounds - set(known)) | _with_digit(whole)
                          if _may_be_changed(w, whole) and not _is_protected(w))
+    # a word of a title with a foreign accent (« Programme Bátiments »), wherever it stands
+    anywhere = {w: _french_accents(w) for w in suspicious if w not in candidates and w not in sure_words}
+    anywhere = {w: forms for w, forms in anywhere.items() if forms}
     foreign = {word: foreign_variants(word) for word in candidates if word not in sure_words}
     foreign = {word: pair for word, pair in foreign.items() if pair[0]}
-    def usual_variants(word):  # a capitalised word: a confusion only in a long word (NAME_CHANGE_MIN_LETTERS)
-        shortest = NAME_CHANGE_MIN_LETTERS if word[:1].isupper() else CONFUSION_MIN_LETTERS
-        return accent_variants(word) | (confusion_variants(word) if _letters(word) >= shortest else set())
+    foreign.update({word: (None, forms, forms) for word, forms in anywhere.items()})
+
+    def usual_variants(word):
+        return accent_variants(word) | (confusion_variants(word) if _letters(word) >= CONFUSION_MIN_LETTERS else set())
 
     variants = {word: foreign[word][1] if word in foreign else usual_variants(word)
-                for word in candidates if word not in sure_words}
+                for word in list(candidates) + list(anywhere) if word not in sure_words}
     asked = set().union(*variants.values()) if variants else set()
     asked |= {form.lower() for form in asked if form[:1].isupper()}
     found = (known_words(asked) or set()) if asked else set()
@@ -506,12 +558,10 @@ def repair_words(texts, known_words, sure_words=()):
     for word, forms in variants.items():
         hits = [f for f in forms if f in found and (not f[:1].isupper() or f.lower() in found)
                 and (not f[:1].isupper() or french is None or f.lower() in french)]
-        if word in foreign:
-            fix = _foreign_fix(foreign[word][0], foreign[word][2], hits, known_words)
-            if fix:
-                fixes[word] = fix
-        elif len(hits) == 1:
-            fixes[word] = hits[0]
+        fix = _foreign_fix(foreign[word][0], foreign[word][2], hits, known_words) if word in foreign else (
+            hits[0] if len(hits) == 1 else None)
+        if fix and (word in anywhere or _name_may_become(word, fix)):
+            fixes[word] = fix
     if not fixes:
         return texts, {}
     pattern = re.compile(r"(?<![\w'’-])(" + "|".join(re.escape(w) for w in sorted(fixes, key=len, reverse=True))
@@ -520,7 +570,7 @@ def repair_words(texts, known_words, sure_words=()):
     def fixed(text):  # occurrence by occurrence: a capitalised word only where it may change
         def replace(match):
             word = match.group(1)
-            if word[:1].isupper() and not _capital_may_change(text, match.start(1), word):
+            if word[:1].isupper() and word not in anywhere and not _capital_may_change(text, match.start(1), word):
                 return word
             return fixes[word]
         return pattern.sub(replace, text)

@@ -1,5 +1,20 @@
 # Historique des versions — OCR
 
+## 1.1.5 — 22 décembre 2026
+
+Sixième audit de fond : les débuts de phrase courts mal lus sont de nouveau réparés, sans toucher aux noms.
+
+- **Débuts de phrase courts.** La 1.1.4, pour protéger les noms, ne corrigeait plus un mot à majuscule de moins de 7 lettres qu'en changeant un accent. Les débuts de phrase courts mal lus restaient donc tels quels (« Depuls », « Mals », « Puls », « Ainsl », « Cecl », « Enfln »), alors que la 1.1.3 les corrigeait.
+  - Un mot à majuscule qui commence une phrase continuant par une minuscule ou un chiffre peut maintenant devenir, quelle que soit sa longueur, un mot grammatical d'une liste fermée : adverbes, conjonctions, prépositions, pronoms, déterminants (« mais », « puis », « depuis », « ainsi », « aussi », « ceci », « cela », « enfin », « selon », « voici »…).
+  - Exemples : « Volci le rapport » → « Voici le rapport », « Dcpuis mars » → « Depuis mars ».
+  - Les autres mots courts gardent la règle des noms : « Paln a signé » reste, bien que « pain » soit français.
+  - Toutes les protections de la 1.1.4 restent : un seul sens possible, dictionnaire français seulement, décision à chaque occurrence.
+  - En contrepartie, un nom qui ne diffère d'un de ces mots que par une confusion de l'OCR, en tête d'une phrase qui continue en minuscules, devient ce mot.
+- **Accent étranger dans un titre.** Un mot à majuscule d'au moins 7 lettres dont les seuls signes étrangers sont des accents au-dessus d'une voyelle que le français accentue aussi (« á », « í », « ó », « ú ») prend l'accent français, où qu'il soit, quand le mot obtenu est français : c'est un nom commun dans un titre (« le fonds Hópitaux » → « le fonds Hôpitaux »). Un nom garde son accent (« Martínez », « Ibáñez »).
+- **Vérifications.**
+  - Les 278 noms étrangers de mes mesures restent tels quels, qu'ils soient seuls, en tête de phrase, dans une liste, après un titre ou au milieu d'une phrase ; seul « pošta » en minuscules change, comme en 1.1.4.
+  - Sur les 80 pages du banc, aucune page ne change.
+
 ## 1.1.4 — 22 décembre 2026
 
 Cinquième audit de fond : les noms étrangers ne sont plus changés en mots ordinaires, les lignes imprimées en gris clair ne sont plus écartées comme verso, le lanceur parallèle des tests ne perd plus de test en silence, le banc ne présente plus une lecture reprise du cache comme une vitesse.

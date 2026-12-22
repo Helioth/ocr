@@ -116,6 +116,13 @@ Un outil de mesure, pas une fonction de l'outil : il est éteint tant que la var
 - **Ce qui est dit** : quand le cache est allumé, l'événement `done` du traitement, `run.json` et le résultat brut de chaque page portent `paddle_cache` (`hits` : images reprises du cache, `misses` : images lues par PaddleOCR). Une durée de lecture reprise du cache ne mesure aucune vitesse : `run_tool.py` l'écrit (« lectures reprises du cache : pas une mesure de vitesse »), `collect_raw.py` affiche « cache » à la place des secondes de la page, et `score.py` met « cache » dans la colonne s/page d'un niveau dont une image au moins vient du cache. Sans cache (`--no-cache`), rien ne change : secondes par page comme avant.
 - **Ce qui ne change pas** : le texte livré, le journal et le résultat JSON sont les mêmes qu'avec une lecture par PaddleOCR, durées mesurées et `paddle_cache` mis à part (vérifié sur le jeu rapide, voir les résultats de la 1.1.3 et de la 1.1.4). Le message « Initialisation de PaddleOCR… » reste ; le moteur n'est chargé que pour une image absente du cache.
 
+## Résultats de la version 1.1.5
+
+La 1.1.5 ne change que la correction des mots à majuscule : débuts de phrase courts, accents étrangers dans un titre.
+
+- La mise en page rejouée sur les 80 pages (`score.py --raw`) donne exactement les scores de la 1.1.4, page par page.
+- Le jeu rapide relancé depuis le cache donne des textes, un journal et des résultats bruts identiques à ceux de la 1.1.4.
+
 ## Résultats de la version 1.1.4
 
 La 1.1.4 ne change ni le rendu, ni le prétraitement, ni les réglages de PaddleOCR.

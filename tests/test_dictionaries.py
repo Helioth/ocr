@@ -107,6 +107,25 @@ class RealDictionariesTest(unittest.TestCase):
         for stained, clean in repairs.items():
             self.assertEqual(ocr_core.repair_words([stained], self.known, set())[0], [clean])
 
+    def test_short_grammatical_words_and_title_accents_are_repaired(self):
+        # 1.1.5: a short word at the start of a sentence becomes a grammatical
+        # word of the closed list; a foreign accent in a long capitalised word
+        # becomes the French accent, anywhere.
+        repairs = {"Volci le rapport du comité.": "Voici le rapport du comité.",
+                   "Selom la loi, rien ne change.": "Selon la loi, rien ne change.",
+                   "Ccla suffit pour la séance.": "Cela suffit pour la séance.",
+                   "Avcc le comité, la commune paie.": "Avec le comité, la commune paie.",
+                   "Dcpuis le mois de mars, la salle est fermée.": "Depuis le mois de mars, la salle est fermée.",
+                   "Le fonds Hópitaux du canton paie.": "Le fonds Hôpitaux du canton paie.",
+                   "La campagne Contróles techniques commence.": "La campagne Contrôles techniques commence."}
+        for misread, clean in repairs.items():
+            with self.subTest(text=misread):
+                self.assertEqual(ocr_core.repair_words([misread], self.known, set())[0], [clean])
+        for name in ("Paln a signé le rapport.", "Le dossier Martínez est clos.", "Le groupe Ibáñez a signé.",
+                     "La lettre de Volci est arrivée.", "Présents : Selom Ana, Sion"):
+            with self.subTest(text=name):
+                self.assertEqual(ocr_core.repair_words([name], self.known, set())[0], [name])
+
     def test_words_cut_at_a_line_end(self):
         pairs = [("collabo", "rateurs", True), ("porte", "parole", True), ("seule", "ment", True),
                  ("exté", "rieurs", False), ("la", "maison", False)]

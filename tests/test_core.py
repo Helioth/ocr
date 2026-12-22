@@ -333,6 +333,45 @@ class RepairAccentsTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(ocr_core.repair_words([text], known)[0], [expected or text])
 
+    def test_a_short_grammatical_word_is_repaired_at_the_start_of_a_sentence(self):
+        # 1.1.5: a closed list of grammatical words (SENTENCE_WORDS) whatever
+        # their length; another short capitalised word may be a name.
+        french = {"voici", "selon", "pain", "le", "rapport", "la", "loi", "a", "signé", "du", "comité", "de", "rien"}
+
+        def known(words, french_only=False):  # a capital first only, as hunspell (not « VoIci »)
+            return {w for w in words if w[:1].lower() + w[1:] in french}
+
+        cases = {
+            "Volci le rapport du comité.": "Voici le rapport du comité.",
+            "Le comité a signé. Selom la loi, rien.": "Le comité a signé. Selon la loi, rien.",
+            "Paln a signé le rapport.": None,              # « pain » is French, but no grammatical word
+            "Le rapport de Volci.": None,                  # not at the start of a sentence
+            "Présents : Selom Ana": None,                  # a list of names
+            "Volci a signé. Le comité de Volci.": None,    # a name somewhere: a name everywhere
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(ocr_core.repair_words([text], known)[0], [expected or text])
+
+    def test_a_foreign_accent_in_a_long_capitalised_word_becomes_a_french_accent(self):
+        # 1.1.5: anywhere in the sentence, when the French accent in its place
+        # gives a French word (a common noun in a title); a name keeps it.
+        french = {"bâtiments", "hôpitaux", "rôme", "martinez", "le", "programme", "fonds", "du", "canton", "dossier"}
+
+        def known(words, french_only=False):
+            return {w for w in words if w.lower() in french}
+
+        cases = {
+            "Le programme Bátiments du canton.": "Le programme Bâtiments du canton.",
+            "Le fonds Hópitaux du canton.": "Le fonds Hôpitaux du canton.",
+            "Le dossier Martínez du canton.": None,   # no French word with « î »: a name
+            "Le fonds Róme du canton.": None,         # fewer than seven letters: a name
+            "Le dossier Ibáñez du canton.": None,     # « ñ » has no French accent
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(ocr_core.repair_words([text], known)[0], [expected or text])
+
     def test_a_capital_changes_only_where_it_starts_a_sentence(self):
         # « Hadžić » after « Mme » somewhere: a name everywhere, even at the
         # start of a sentence of seven letters or more elsewhere.
