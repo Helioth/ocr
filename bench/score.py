@@ -14,7 +14,9 @@ Two modes, standard library only (system Python):
 
 Columns: CER and WER (%), BoW-F1 (recognition, order-free), reading order,
 recall / precision of the line breaks at unit boundaries (headings,
-paragraphs, list items, table rows), footer lines left, seconds per page.
+paragraphs, list items, table rows), footer lines left, seconds per page
+(« cache » where images came from the cache of the bench: then the seconds
+measure no reading, run.json or the raw pages say so with ``paddle_cache``).
 """
 
 import argparse
@@ -111,7 +113,8 @@ def score_raw(root, truth, levels, docs, known, per_page, markdown, out_dir):
                 target = out_dir / folder.name
                 target.mkdir(parents=True, exist_ok=True)
                 (target / f"page-{n}.txt").write_text(text, encoding="utf-8")
-        times.setdefault(level, []).extend(p.get("seconds", 0) for p in pages if p.get("seconds"))
+        times.setdefault(level, []).extend(None if (p.get("paddle_cache") or {}).get("hits") else p["seconds"]
+                                           for p in pages if p.get("seconds"))
     if markdown:
         print("| titres Markdown | niveau | titres du document | marqués « # » | lignes « # » | justes |")
         print("|---|---|---|---|---|---|")
@@ -140,7 +143,8 @@ def score_delivered(root, truth, levels, docs):
         run = folder / "run.json"
         if run.is_file():
             info = json.loads(run.read_text(encoding="utf-8"))
-            times.setdefault(level, []).append(info["seconds"] / len(truth[doc]["pages"]))
+            cached = (info.get("paddle_cache") or {}).get("hits")
+            times.setdefault(level, []).append(None if cached else info["seconds"] / len(truth[doc]["pages"]))
     return rows, times
 
 
@@ -157,7 +161,8 @@ def print_table(title, rows, times, levels):
             everything.extend(group)
         a = aggregate(group)
         t = times.get(level) if level != "total" else [x for lv in levels for x in times.get(lv, [])]
-        speed = f"{statistics.mean(t):.0f}" if t else "–"
+        # « cache »: some images came from the cache of the bench, the seconds measure no reading
+        speed = "cache" if t and None in t else f"{statistics.mean(t):.0f}" if t else "–"
         print(f"| | {level} | {len(group)} | {100 * a['CER']:.2f} | {100 * a['WER']:.2f} | {100 * a['BoW_F1']:.1f} "
               f"| {100 * a['order']:.1f} | {100 * a['brk_recall']:.0f} | {100 * a['brk_prec']:.0f} "
               f"| {a['footers_left']} | {a['hyphens_kept']} | {speed} |")

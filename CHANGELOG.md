@@ -1,5 +1,29 @@
 # Historique des versions — OCR
 
+## 1.1.4 — 22 décembre 2026
+
+Cinquième audit de fond : les noms étrangers ne sont plus changés en mots ordinaires, les lignes imprimées en gris clair ne sont plus écartées comme verso, le lanceur parallèle des tests ne perd plus de test en silence, le banc ne présente plus une lecture reprise du cache comme une vitesse.
+
+- **Noms étrangers.** La 1.1.3 changeait des noms en mots ordinaires : « Bašić » → « Basic », « Mušić » → « Music », « Siniša » → « Sinisa », « Țara » → « Tara », « Bär » → « Bar », « Mörel » → « Morel », même après « Mme ». Tout mot à majuscule qui portait un signe étranger au français était modifiable, à toutes ses occurrences d'un coup ; et quand le dictionnaire français ne connaissait aucune forme, n'importe quel dictionnaire servait, d'où les mots anglais « Basic » et « Music ». Rectificatif : le CHANGELOG de la 1.1.3 annonçait une correction « vers le mot du dictionnaire français », ce qui était faux dans ce cas.
+  - Désormais, un mot à majuscule, avec ou sans signe étranger, n'est corrigé que là où il commence une phrase qui continue par une minuscule ou un chiffre. La décision se prend occurrence par occurrence : après « Mme », dans une liste, une colonne ou au milieu d'une phrase, il reste.
+  - Il n'est corrigé que vers un mot du dictionnaire français, jamais vers un autre dictionnaire.
+  - Au-delà d'un accent, il lui faut au moins 7 lettres. Mesure : sur 240 noms étrangers, les 14 qui font un mot français une fois leurs signes retirés ont tous 6 lettres ou moins.
+  - Dans un mot à majuscule, la lettre voisine d'un signe n'est corrigée que si ce signe est dessous, donc une tache : la 1.1.3 faisait de « Martínez » « Marginez », même après « M. ».
+  - « ä » et « ö » ne comptent plus comme des lettres françaises.
+  - Exemples : « Ębviron 300 personnes » → « Environ 300 personnes » et « Pęndant la séance » → « Pendant la séance » ; « Siniša a signé », « Mme Bašić », « Mörel, le 3 mars » restent tels quels. Un « Comíté » au milieu d'une phrase n'est plus corrigé : c'est la règle des noms.
+  - Les mots en minuscules tachés restent corrigés (« přivé », « votrę », « penșion », « ębviron »).
+  - Limite : un mot étranger en minuscules dont les lettres nues font un mot français change encore (« la pošta » → « la posta »).
+  - Sur les 80 pages du banc, aucune page ne change.
+- **Lignes grises imprimées.** La 1.1.3 écartait comme « verso » toute ligne mal lue à l'encre pâle, dont de vraies lignes imprimées en gris clair : un en-tête avec adresse et téléphone, une ligne en allemand. Une ligne pâle reste maintenant quand elle a l'air imprimée : la moitié de ses mots au moins sont des noms (majuscule puis minuscules), ou elle porte un nombre plausible sans mot qui mêle lettres et chiffres. Le texte du verso lu en miroir n'a ni l'un ni l'autre. Sur le banc, les 23 lignes écartées sont les mêmes qu'en 1.1.3 et la transparence reste à 1,03 % de caractères faux.
+- **Tests : aucun test perdu en silence.** `tests/parallel.py` vérifie que chaque processus lance exactement les tests qu'il a reçus et finit par le résumé de unittest ; sinon la suite échoue et nomme le processus. Avant, un test qui terminait son processus (`os._exit(0)`) emportait les tests suivants, et la suite affichait « OK ». Un module ignoré en entier (`unittest.SkipTest` à l'import) compte comme un test ignoré, comme en un seul processus ; il faisait échouer la suite. Testé sur une suite factice (`test_parallel.py`).
+- **Banc : le cache n'est plus pris pour une vitesse.**
+  - Quand le cache des résultats de PaddleOCR est allumé, l'événement `done`, `run.json` et le résultat brut de chaque page disent ce qu'il a servi (`paddle_cache` : images reprises, images lues par PaddleOCR).
+  - `run_tool.py`, `collect_raw.py` et `score.py` affichent alors « cache » au lieu des secondes par page ; sans cache, rien ne change.
+  - La clé du cache couvre aussi les fichiers des modèles (chemin, taille et date dans `~/.paddlex/official_models`) et la liste des champs gardés ; le format passe à 2, et les entrées de la 1.1.3 sont relues une fois.
+  - Un résultat repris du cache refuse, avec un message clair, tout champ qu'il ne garde pas, au lieu de le lire comme absent.
+  - Le jeu rapide lu sans cache par la 1.1.3, puis par la 1.1.4 en remplissant le cache (4 min 11 s) et depuis le cache plein (8 s), donne des textes, un journal et des résultats bruts identiques.
+- **Non traité.** « Salle 4 O12 » devient « Salle 4 012 » : une lettre en tête d'un groupe de trois, après un nombre, est lue comme un chiffre, par la même règle que « 384 I20 » → « 384 120 ». C'est une remarque de l'audit, non exigée.
+
 ## 1.1.3 — 22 décembre 2026
 
 Quatrième audit de fond : le point des abréviations de nouveau respecté, aucune vraie ligne écartée comme « illisible », listes, codes, signes étrangers et pieds de page mieux traités, une série de l'interface qui pouvait rester bloquée ; banc de mesure et tests nettement plus rapides.

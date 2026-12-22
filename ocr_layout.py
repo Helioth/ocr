@@ -152,7 +152,10 @@ GARBLED_SCORE = 0.80        # only boxes read below this score are candidates...
 GARBLED_KNOWN_SHARE = 0.25  # ... whose words known to the dictionaries make less than this share of the letters
 WELL_READ_SCORE = 0.90      # the boxes read from this score give the ink of the text of the page
 LIGHT_INK = 0.5             # a box whose ink is lighter than this × that of the page: the back of the sheet
-                            # (measured: 0.15 to 0.37 for the back; 0.61 and more for the front, 0.92 but for one box)
+                            # (measured: 0.15 to 0.37 for the back; 0.61 and more for the front, 0.92 but for one box)...
+PRINTED_NAME_SHARE = 0.5    # ... unless this share of its words are words with a capital (« Obere Gasse »,
+                            # « Sehr geehrte Damen »), or it holds a plausible number and no word mixing letters
+                            # and digits: a line printed in grey (a letterhead), not the back seen in mirror
 GARBLED_MIN_WORDS = 2       # without ink measure: a box of fewer words stays (a name read with difficulty)
 GARBLED_MIXED_SHARE = 0.5   # ... and at least this share of its words mix letters and digits (« 29nnoz19q »)
 
@@ -1314,19 +1317,43 @@ def _page_ink(page):
     return statistics.median(inks) if inks else None
 
 
+def _name_shaped(word):
+    """A word written with a capital and then small letters (« Gasse »,
+    « Saas-Fee »): text read the right way round.  The back of a sheet,
+    read in mirror, gives small letters, capitals or digits in disorder
+    (« auolllad », « NONETNE », « 29nnoz19q »)."""
+    letters = word.replace("-", "")
+    return len(letters) >= 2 and letters.isalpha() and word[0].isupper() and word[1:] == word[1:].lower()
+
+
+def _looks_printed(text, words):
+    """A pale line that is printed text all the same, in grey or in colour
+    (a letterhead, a stamp): PRINTED_NAME_SHARE of its words have a capital
+    (« Gemeindeverwaltung Saas-Fee, Obere Gasse 9 »), or it holds a
+    plausible number and no word mixing letters and digits (« Route du
+    Simplon 12 · 3900 Brig · Tél. 027 923 45 67 »)."""
+    if sum(1 for w in words if _name_shaped(w)) >= max(1, PRINTED_NAME_SHARE * len(words)):
+        return True
+    return bool(_PLAUSIBLE_NUMBER.search(text)) and not any(_MIXED_TOKEN.search(w) for w in words)
+
+
 def _garbled_cause(item, words, page_ink):
     """Why the box may not be text of the page, or None (it stays):
 
-    - "verso": its ink is pale (below LIGHT_INK × the ink of the page): the
-      back of the sheet seen through the paper;
+    - "verso": its ink is pale (below LIGHT_INK × the ink of the page) and
+      it does not look like printed text (_looks_printed: a line in grey):
+      the back of the sheet seen through the paper;
     - "illisible": without an ink measure, only a box that is plainly no
       text: GARBLED_MIN_WORDS words at least, GARBLED_MIXED_SHARE of them
       mixing letters and digits (« a505 1uo9 e9tmo19.2 »), no number the
       page could hold (a postal code, a year, a date).
-    A line in German, an address or a list of names has no such mixture.
+    A line in German, an address or a list of names, in black or in grey,
+    has neither pale ink with mirrored words nor such a mixture.
     """
     if item.ink is not None and page_ink:
-        return "verso" if item.ink < LIGHT_INK * page_ink else None
+        if item.ink >= LIGHT_INK * page_ink or _looks_printed(item.text, words):
+            return None
+        return "verso"
     if len(words) < GARBLED_MIN_WORDS or _PLAUSIBLE_NUMBER.search(item.text):
         return None
     mixed = sum(1 for w in words if _MIXED_TOKEN.search(w))

@@ -99,6 +99,7 @@ def main():
             subprocess.run(["pdftoppm", "-r", "300", str(pdf), f"{folder}/page"], check=True)
             for n, png in enumerate(sorted(Path(folder).glob("page-*.ppm")), 1):
                 started = time.monotonic()
+                counts = (engine.cache.hits, engine.cache.misses) if engine.cache is not None else None
                 grain, specks = ocr_pipeline.page_noise(png)
                 filtered = args.median == "always" or (args.median == "auto" and ocr_pipeline.noisy_page(grain, specks))
                 if filtered:
@@ -108,10 +109,14 @@ def main():
                 else:
                     data = ocr_pipeline.raw_result(predict(str(png))[0])
                 data["seconds"] = round(time.monotonic() - started, 2)
+                if counts is not None:  # found in the cache of the bench: no measure of speed
+                    data["paddle_cache"] = {"hits": engine.cache.hits - counts[0],
+                                            "misses": engine.cache.misses - counts[1]}
+                timing = "cache" if data.get("paddle_cache", {}).get("hits") else f"{data['seconds']:.1f} s"
                 data["median"] = filtered
                 data["noise"] = {"grain": round(grain, 2), "specks": round(specks, 1)}
                 (target / f"page-{n}.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-                print(f"{pdf.stem} p{n}: {data['seconds']:.1f} s, {len(data['texts'])} lines, angle {data['angle']}{', median' if filtered else ''}"
+                print(f"{pdf.stem} p{n}: {timing}, {len(data['texts'])} lines, angle {data['angle']}{', median' if filtered else ''}"
                       f"{', turn of %s° rejected' % data['rejected_angle'] if data.get('rejected_angle') else ''}",
                       flush=True)
         (target / "done").write_text("")

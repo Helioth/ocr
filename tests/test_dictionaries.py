@@ -44,6 +44,17 @@ fendant humagne cornalin amigne chasselas déneigement télésiège dameuse para
 fiduciaire bilanciel quellensteuer litispendance irrecevable""".split()
 
 
+# Foreign names with signs that French does not use, of Swiss administrative
+# documents (residents, places): none may be changed.
+FOREIGN_NAMES = """Jovanović Đorđević Živković Begović Hadžiahmetović Šehić Čolak Ćatić Dvořáková Černý Kučera Růžička
+Kolář Wiśniewski Wójcik Dąbrowski Kozłowski Rădulescu Șerban Mihăilă Ștefănescu Bălan Țurcanu Yılmaz Şahin Çelik
+Yıldırım Özdemir Doğan Kılıç Erdoğan Güneş Kovács Tóth Szabó Molnár Németh Juhász Jørgensen Sørensen Kjær Åberg
+Öberg Strömberg Håkansson Löfgren Schäfer Schröder Böhm Jäger Krämer Köhler Bär Fäh Gäumann Hänggi Mäder Käslin
+Stöckli Brändli Martínez López Sánchez Gómez Muñoz Núñez Peña Ibáñez Marín Nguyễn Trần Phạm Hoàng Đặng Hồ Vũ
+Ružica Snežana Željko Dušan Božidar Slađana Ţara Plzeň Gdańsk Łódź Poznań Timișoara Brașov Constanța Győr Tromsø
+Malmö Göteborg Täsch Mörel Grächen Stäfa Wädenswil""".split()
+
+
 @unittest.skipUnless(CHECKER.available, "enchant-2 ou le dictionnaire français manque")
 class RealDictionariesTest(unittest.TestCase):
     known = staticmethod(CHECKER.known_words)
@@ -78,6 +89,23 @@ class RealDictionariesTest(unittest.TestCase):
         texts = [f"La lettre de {name} est arrivée. Le concert de {name} a eu lieu."
                  for name in ("Dvořák", "Łódź", "Đoković", "Škoda", "Müller", "Ångström", "Zürich")]
         self.assertEqual(ocr_core.repair_words(texts, self.known, set())[1], {})
+
+    def test_foreign_names_stay_even_at_the_start_of_a_line(self):
+        # Without their signs, several are French words (« Bär » → « bar »,
+        # « Marín » → « marin », « Ţara » → « tara », « Hồ » → « ho »), and
+        # a name starts many lines: lists, signatures, table cells.
+        for frame in ("{}", "{} a signé le procès-verbal.", "Présents : {} Ana, Sion", "{}\tAmra\t1985",
+                      "Le dossier de Mme {} est transmis.", "Signé : {}"):
+            texts = [frame.format(name) for name in FOREIGN_NAMES]
+            with self.subTest(frame=frame):
+                self.assertEqual(ocr_core.repair_words(texts, self.known, set())[1], {})
+
+    def test_a_stain_at_the_start_of_a_sentence_is_repaired(self):
+        repairs = {"Pęndant la séance, le comité a voté.": "Pendant la séance, le comité a voté.",
+                   "Ęnsuite 40 personnes ont voté.": "Ensuite 40 personnes ont voté.",
+                   "Auçune place n'est libre.": "Aucune place n'est libre."}
+        for stained, clean in repairs.items():
+            self.assertEqual(ocr_core.repair_words([stained], self.known, set())[0], [clean])
 
     def test_words_cut_at_a_line_end(self):
         pairs = [("collabo", "rateurs", True), ("porte", "parole", True), ("seule", "ment", True),

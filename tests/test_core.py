@@ -298,9 +298,49 @@ class RepairAccentsTest(unittest.TestCase):
 
     def test_a_capital_only_becomes_an_ordinary_word(self):
         # « Zürich » → « Zurich » would turn a correct name into another one.
+        # Since 1.1.4, a capitalised word with a sign foreign to French in
+        # the middle of a sentence is a name too (« au Comíté », like « de
+        # Mme Hadžić »): it stays.
         texts, fixes = self.repair("Siège à Zürich. Élle est au Comíté.\n")
-        self.assertEqual(fixes, {"Élle": "Elle", "Comíté": "Comité"})
-        self.assertIn("Zürich", texts[0])
+        self.assertEqual(fixes, {"Élle": "Elle"})
+        self.assertEqual(texts, ["Siège à Zürich. Elle est au Comíté.\n"])
+
+    def test_capitalised_words_with_foreign_signs_are_names(self):
+        french = {"pendant", "ensuite", "la", "séance", "le", "comité", "a", "voté", "sala", "jovicic", "hadzic",
+                  "greffe", "du", "dossier", "de", "mme", "est", "transmis", "signé"}
+        english = {"music", "basic"}
+
+        def known(words, french_only=False):
+            lexicon = french if french_only else french | english
+            return {w for w in words if w.lower() in lexicon}
+
+        cases = {
+            # The start of a sentence that goes on in French, a long word: a stain.
+            "Pęndant la séance, le comité a voté.": "Pendant la séance, le comité a voté.",
+            "Ęnsuite le comité a voté.": "Ensuite le comité a voté.",
+            # Names: after a title, in mid-sentence, in a list, in a column, at
+            # the end of a line, or short (« Šala » → « Sala » is French).
+            "Le dossier de Mme Hadžić est transmis.": None,
+            "Le comité a voté avec Jovičić.": None,
+            "Présents : Jovičić Ana, Hadžić Emir": None,
+            "Hadžić\tAmra\t1985": None,
+            "Signé : Jovičić": None,
+            "Šala a signé.": None,
+            # Never a word of another dictionary (« music », « basic »).
+            "le dossier de la mušić du comité": None,
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(ocr_core.repair_words([text], known)[0], [expected or text])
+
+    def test_a_capital_changes_only_where_it_starts_a_sentence(self):
+        # « Hadžić » after « Mme » somewhere: a name everywhere, even at the
+        # start of a sentence of seven letters or more elsewhere.
+        def known(words, french_only=False):
+            return {w for w in words if w.lower() in {"hadzice", "a", "signé", "mme", "et"}}
+
+        text = "Hadžiće a signé. Mme Hadžiće et le comité.\n"
+        self.assertEqual(ocr_core.repair_words([text], known), ([text], {}))
 
     def test_names_after_a_title_and_acronyms_are_left(self):
         self.assertEqual(self.repair("Pour M. Mûller, la FÍNMA.\n")[1], {})

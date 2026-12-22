@@ -1,8 +1,9 @@
 """Cache of PaddleOCR results (ocr_pipeline.PaddleCache), a tool of the bench.
 
 It must give back exactly what PaddleOCR gave, for the same image bytes,
-options, settings and versions only, and stay off unless OCR_PADDLE_CACHE
-names a folder.
+options, settings, versions and model files only, and stay off unless
+OCR_PADDLE_CACHE names a folder; what it served is said (paddle_cache),
+so that its seconds are not taken for a speed.
 """
 import contextlib
 import io
@@ -104,6 +105,30 @@ class CacheTest(unittest.TestCase):
         Image.fromarray(pixels).save(self.png)
         self.assertIsNone(self.cache.load(str(self.png), {}))
 
+    def test_model_files_and_kept_fields_are_in_the_key(self):
+        models = self.folder / "pdx" / "official_models" / "PP-Fake_rec"
+        models.mkdir(parents=True)
+        (models / "inference.pdiparams").write_bytes(b"1234")
+        with mock.patch.dict(os.environ, {"PADDLE_PDX_CACHE_HOME": str(self.folder / "pdx")}):
+            ocr_pipeline.PaddleCache(self.folder / "cache", SETTINGS).store(str(self.png), {}, [paddle_page(self.png)])
+            (models / ".cache").mkdir()
+            (models / ".cache" / "inference.pdiparams.lock").write_text("")  # a download note: same models
+            self.assertIsNotNone(ocr_pipeline.PaddleCache(self.folder / "cache", SETTINGS).load(str(self.png), {}))
+            with mock.patch.object(ocr_pipeline, "PADDLE_RESULT_FIELDS", ocr_pipeline.PADDLE_RESULT_FIELDS + ("x",)):
+                self.assertIsNone(ocr_pipeline.PaddleCache(self.folder / "cache", SETTINGS).load(str(self.png), {}))
+            (models / "inference.pdiparams").write_bytes(b"12345")  # the model replaced
+            self.assertIsNone(ocr_pipeline.PaddleCache(self.folder / "cache", SETTINGS).load(str(self.png), {}))
+
+    def test_a_restored_result_refuses_a_field_it_does_not_keep(self):
+        self.cache.store(str(self.png), {}, [paddle_page(self.png)])
+        page = self.cache.load(str(self.png), {})[0]
+        self.assertEqual(page["rec_texts"], ["Le comité", "approuve 2 026 francs"])
+        self.assertEqual(int(page["doc_preprocessor_res"].get("angle")), 90)
+        for read in (lambda: page.get("dt_polys"), lambda: page["textline_orientation_angles"],
+                     lambda: "dt_polys" in page, lambda: page["doc_preprocessor_res"].get("rot_img")):
+            with self.assertRaises(ocr_pipeline.PaddleCacheFieldError):
+                read()
+
     def test_a_damaged_entry_is_read_again(self):
         self.cache.store(str(self.png), {}, [paddle_page(self.png)])
         self.cache._file(str(self.png), {}).write_bytes(b"not a zip")
@@ -148,25 +173,57 @@ class CachedPipelineTest(unittest.TestCase):
             pdf.write_bytes(b"%PDF-1.4 fake")
             log = folder / "predict.log"
             pages = [["Procès-verbal", "Le comité approuve les comptes.", "1"], ["Suite du texte.", "2"]]
-            outputs = []
+            outputs, served = [], []
             for run, cache in (("a", True), ("b", True), ("c", False)):
                 extra = {ocr_pipeline.PADDLE_CACHE_VARIABLE: folder / "paddle"} if cache else {}
                 environment = fake_env(bin_dir, modules, folder / "cache", None, FAKE_PAGES=len(pages),
                                        FAKE_PAGE_TEXTS=json.dumps(pages), FAKE_PREDICT_LOG=log, **extra)
                 output = folder / f"{run}.txt"
                 done = subprocess.run([sys.executable, str(ROOT / "ocr_pipeline.py"), str(pdf), "--json", "--no-llm",
-                                       "--output", str(output)], env=environment, cwd=ROOT, capture_output=True,
-                                      timeout=60)
+                                       "--output", str(output), "--raw-dir", str(folder / f"raw-{run}")],
+                                      env=environment, cwd=ROOT, capture_output=True, timeout=60)
                 self.assertEqual(done.returncode, 0, done.stderr.decode())
                 outputs.append(output.read_bytes())
-                logs = [json.loads(line)["message"] for line in done.stdout.decode().splitlines()
-                        if json.loads(line)["type"] == "log"]
+                events = [json.loads(line) for line in done.stdout.decode().splitlines()]
+                raw = json.loads((folder / f"raw-{run}" / "doc" / "page-1.json").read_text(encoding="utf-8"))
+                served.append((next(e for e in events if e["type"] == "done").get("paddle_cache"),
+                               raw.get("paddle_cache")))
+                logs = [e["message"] for e in events if e["type"] == "log"]
                 outputs.append([m for m in logs if not m.startswith(("Résultat", "Page "))])
                 outputs.append(len(log.read_text().splitlines()))
             self.assertEqual(outputs[0], outputs[3])
             self.assertEqual(outputs[0], outputs[6])
             self.assertEqual(outputs[1], outputs[4])
             self.assertEqual((outputs[2], outputs[5], outputs[8]), (2, 2, 4))  # run b read nothing, c (no cache) did
+            # what the cache served, for the document and for page 1: said only when it is on
+            self.assertEqual(served, [({"hits": 0, "misses": 2}, {"hits": 0, "misses": 1}),
+                                      ({"hits": 2, "misses": 0}, {"hits": 1, "misses": 0}), (None, None)])
+
+
+class BenchCacheMarkTest(unittest.TestCase):
+    """bench/score.py: the seconds of readings served by the cache are no speed."""
+
+    def test_cached_readings_show_cache_instead_of_seconds(self):
+        sys.path.insert(0, str(ROOT / "bench"))
+        import score
+        scores = dict.fromkeys(("CER", "WER", "BoW_F1", "order", "brk_recall", "brk_prec", "footers_left",
+                                "hyphens_kept"), 0)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name, run in (("A_x_moyen", {"seconds": 40.0, "pages": 1}),
+                              ("B_x_moyen", {"seconds": 2.0, "pages": 1, "paddle_cache": {"hits": 1, "misses": 0}}),
+                              ("C_x_fort", {"seconds": 50.0, "pages": 1, "paddle_cache": {"hits": 0, "misses": 1}})):
+                (root / name).mkdir()
+                (root / name / "document.txt").write_text("Texte.", encoding="utf-8")
+                (root / name / "run.json").write_text(json.dumps(run), encoding="utf-8")
+            truth = {doc: {"pages": [[]], "footers": [[]]} for doc in ("A_x", "B_x", "C_x")}
+            with mock.patch.object(score, "page_scores", return_value={}), \
+                    mock.patch.object(score, "aggregate", return_value=scores), \
+                    contextlib.redirect_stdout(io.StringIO()) as table:
+                rows, times = score.score_delivered(root, truth, ["moyen", "fort"], ["A", "B", "C"])
+                score.print_table("essai", rows, times, ["moyen", "fort"])
+        speeds = {line.split("|")[2].strip(): line.split("|")[-2].strip() for line in table.getvalue().splitlines()[2:]}
+        self.assertEqual(speeds, {"moyen": "cache", "fort": "50", "total": "cache"})
 
 
 if __name__ == "__main__":

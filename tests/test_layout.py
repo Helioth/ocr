@@ -321,6 +321,25 @@ class GarbledTest(unittest.TestCase):
             self.assertIn(kept, texts[0])
         self.assertNotIn("NONETNE", texts[0])
 
+    def test_pale_printed_lines_stay(self):
+        """A letterhead, a phone number or a name printed in light grey is
+        no back of the sheet: half of its words are names (a capital, then
+        lowercase), or it holds a number the page could carry with no word
+        mixing letters and digits.  Mirrored text has neither (1.1.4)."""
+        page = self.page_with_ink([
+            (400, "Le tableau ci-dessous compare le nombre de dossiers ouverts", 0.99, 0.80),
+            (500, "et le nombre de familles aidées", 0.97, 0.78),
+            (600, "Chemin des Vergers 7, 1964 Conthey, tél. 027 346 52 10", 0.66, 0.24),
+            (700, "Kantonale Fachstelle für Wohnbau", 0.64, 0.22),
+            (800, "Telefon 058 606 21 40", 0.70, 0.18),
+            (900, "e1sta8noo 4417 u6qion", 0.62, 0.21),  # a number among mixed words: back of the sheet
+            (1000, "elbarovaf sivA", 0.61, 0.20),         # mirrored: the capital comes last
+        ])
+        analysed, texts = ocr_core.build_pages([page], self.known)
+        self.assertEqual(analysed[0].garbled, [("e1sta8noo 4417 u6qion", "verso"), ("elbarovaf sivA", "verso")])
+        for kept in ("1964 Conthey", "Kantonale Fachstelle für Wohnbau", "Telefon 058 606 21 40"):
+            self.assertIn(kept, texts[0])
+
     def test_without_ink_only_lines_plainly_not_text_are_dropped(self):
         lines = [(300, 400, "Le tableau ci-dessous compare le nombre de dossiers ouverts", 0.99),
                  (300, 470, "a505 1uo9 e9tmo19.2", 0.60), (300, 540, "e1stanoo u6qionhq .S", 0.72)]

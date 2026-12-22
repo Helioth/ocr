@@ -254,14 +254,27 @@ def drop_speck_dots(text, known_words):
 
 # Accents misread on a degraded scan (« survéillance », « lièu », « Auçune »):
 # each letter may be replaced by another accent of the same letter.
-_ACCENT_GROUPS = ("aàâä", "eéèêë", "iîï", "oôö", "uùûü", "cç", "yÿ")
+# « ä » and « ö » are not French letters: German and Nordic names (« Bär »,
+# « Mörel »), or a stain; they are repaired as signs foreign to French.
+_ACCENT_GROUPS = ("aàâ", "eéèêë", "iîï", "oô", "uùûü", "cç", "yÿ")
 _ACCENT_SWAPS = {letter: group.replace(letter, "") for group in _ACCENT_GROUPS for letter in group}
-_FRENCH_LETTERS = set("abcdefghijklmnopqrstuvwxyzàâäéèêëîïôöùûüÿçœæ")
+_FRENCH_LETTERS = set("abcdefghijklmnopqrstuvwxyzàâéèêëîïôùûüÿçœæ")
 # A word of at most this many letters with signs foreign to French is
 # repaired only to its base form or a French accent (« nę » → « ne »);
 # longer words may also have a letter next to the sign spoilt by the same
-# stain (« ębviron » → « environ »).
+# stain (« ębviron » → « environ », « prodlíts » → « produits »).  In a
+# capitalised word, only next to a sign below the letter: next to a sign
+# above, a name becomes a French word too easily (« Martínez » →
+# « Marginez », « Käslin » → « Kaolin »).
 FOREIGN_STAIN_MIN_LETTERS = 5
+# A capitalised word is a name (« Bašić », « Bär », « Kaya »): beyond an
+# accent changed (« Élle » → « Elle »), it is changed (signs foreign to
+# French, OCR confusion) only from this many letters, besides the other
+# conditions (_may_be_changed).  Measured on 240 foreign names with signs:
+# losing them, 14 become a French word (« Bär » → « Bar », « Marín » →
+# « Marin », « Țara » → « Tara », « Siniša » → « Sinisa », a past tense
+# of « siniser »), all of 6 letters or fewer.
+NAME_CHANGE_MIN_LETTERS = 7
 _STAIN_LETTERS = "abcdefghijklmnopqrstuvwxyzàâéèêëîïôùûç"
 # Canonical combining classes (Unicode) of the signs set above a letter.
 _ABOVE_CLASSES = {214, 216, 228, 230, 232, 234}
@@ -302,7 +315,7 @@ def foreign_variants(word):
       sign below a letter is a stain under it (« votrę » → « votre »).  In
       words of FOREIGN_STAIN_MIN_LETTERS letters or more, a lower-case
       letter next to the sign may also be another one (« ębviron » →
-      « environ »);
+      « environ »), in a capitalised word only next to a sign below;
     - ``accented``: the forms where every letter with a sign above it that
       French can accent has a French accent (« oú » → « où »): an accent
       read in the wrong direction is the usual misreading."""
@@ -325,8 +338,9 @@ def foreign_variants(word):
     base_form = "".join(choice[0] for choice in choices)
     accented = {form for form in forms if accentable and all(form[i] != base_form[i] for i in accentable)}
     if sum(c.isalpha() for c in word) >= FOREIGN_STAIN_MIN_LETTERS:
-        near = {j for i in spots for j in (i - 1, i + 1) if 0 <= j < len(word) and word[j].islower()
-                and not foreign_base(word[j])}
+        capital = word[:1].isupper()
+        near = {j for i in spots if not (capital and _sign_above(word[i])) for j in (i - 1, i + 1)
+                if 0 <= j < len(word) and word[j].islower() and not foreign_base(word[j])}
         forms |= {base_form[:j] + other + base_form[j + 1:] for j in near for other in _STAIN_LETTERS
                   if other != base_form[j]}
     forms.discard(word)
@@ -390,27 +404,44 @@ def _with_digit(text):
 
 def _may_be_changed(word, text):
     """A word with a capital is a name, left as it is, unless each of its
-    occurrences starts a sentence (« Élle est », « Auçune place ») or it
-    carries an accent that French never uses (« Comíté »).  « Le Châble »,
-    « de Sâles » and « Zürich » stay."""
+    occurrences may change (_capital_may_change: « Élle est », « Auçune
+    place »).  A capitalised word with signs foreign to French must also
+    have NAME_CHANGE_MIN_LETTERS letters or more.  « Le Châble »,
+    « de Sâles », « Zürich », « Bašić Amra », « Mme Bašić » stay."""
     if not word[:1].isupper():
         return True
-    if has_foreign_sign(word):
-        return True
+    if has_foreign_sign(word) and _letters(word) < NAME_CHANGE_MIN_LETTERS:
+        return False
     starts = [m.start() for m in _whole_word(word).finditer(text)]
-    return bool(starts) and all(_starts_sentence(text[:start]) for start in starts)
+    return bool(starts) and all(_capital_may_change(text, start, word) for start in starts)
+
+
+def _capital_may_change(text, start, word):
+    """The occurrence of the capitalised ``word`` at ``start`` may become an
+    ordinary word: it starts a sentence, and the sentence goes on, after a
+    space, with a lower-case word or a number (« Auçune place », « Ębviron
+    300 personnes »), not with a name, a punctuation mark, a column or the
+    end of the line (« Présents : Kaya Ana », « Bär, Sion », « Mušić<tab>
+    Amra »): a name in a list, a heading, a signature."""
+    if not _starts_sentence(text[:start]):
+        return False
+    after = re.match(r" +(\S)", text[start + len(word):])
+    return bool(after) and (after.group(1).isdigit() or after.group(1).islower())
 
 
 def _foreign_fix(base, accented, hits, known_words):
     """The known form of a word with signs foreign to French
-    (foreign_variants), among the ``hits`` known to the French dictionary
-    (to any dictionary when none is): the only one with French accents in
-    place of the signs above its letters (« oú » → « où », not « ou »;
-    « clótures » → « clôtures »), else the base form (« prófęssionnel » →
+    (foreign_variants), among the ``hits`` that the French dictionary knows
+    (in lower case): the only one with French accents in place of the signs
+    above its letters (« oú » → « où », not « ou »; « clótures » →
+    « clôtures »), else the base form (« prófęssionnel » →
     « professionnel »), else the only one (« ębviron » → « environ »),
-    else None (two accents possible)."""
-    french = ocr_layout._known_in_french(known_words, hits) if hits else set()
-    pool = [h for h in hits if h in french] if french else hits
+    else None (two accents possible, or no French word: never a word of
+    another dictionary, « Bašić » → « Basic »).  A ``known_words`` that
+    cannot tell the French dictionary apart (no ``french_only`` option:
+    one word list) is taken as French."""
+    french = ocr_layout._known_in_french(known_words, sorted({h.lower() for h in hits})) if hits else set()
+    pool = hits if french is None else [h for h in hits if h.lower() in french]
     with_accents = [h for h in pool if h in accented]
     if with_accents:
         return with_accents[0] if len(with_accents) == 1 else None
@@ -432,12 +463,16 @@ def repair_words(texts, known_words, sure_words=()):
     « elassé » → « classé », « c0mpte » → « compte »).  Nothing is done when
     two forms are possible (« dü »: « du » or « dû »).  A word with letters
     whose sign French never uses (« penșion », « přivé », « clótures »)
-    takes the known form with these letters plain or with a French accent
-    (foreign_variants, _foreign_fix).  A capitalised word
-    is a name and stays (« Le Châble », « Sâles », « Zürich », « Nadla »)
-    unless it starts a sentence at each of its occurrences or carries an
-    accent foreign to French; it then only becomes an ordinary word (known
-    in lower case too).
+    takes the French word with these letters plain or with a French accent
+    (foreign_variants, _foreign_fix), never a word of another dictionary.
+    A capitalised word is a name and stays (« Le Châble », « Sâles »,
+    « Zürich », « Nadla », « Bašić ») unless each of its occurrences starts
+    a sentence that goes on in lower case (_may_be_changed); beyond an
+    accent, a capitalised word (foreign signs, OCR confusion) must have
+    NAME_CHANGE_MIN_LETTERS letters or more.  It then only
+    becomes an ordinary French word (known in lower case to the French
+    dictionary), and only where it starts such a sentence: each occurrence
+    is checked again.
     Returns ``(texts, {wrong: right})``.
     """
     if known_words is None:
@@ -453,16 +488,24 @@ def repair_words(texts, known_words, sure_words=()):
                          if _may_be_changed(w, whole) and not _is_protected(w))
     foreign = {word: foreign_variants(word) for word in candidates if word not in sure_words}
     foreign = {word: pair for word, pair in foreign.items() if pair[0]}
-    variants = {word: foreign[word][1] if word in foreign
-                else accent_variants(word) | (confusion_variants(word) if _letters(word) >= CONFUSION_MIN_LETTERS
-                                              else set())
+    def usual_variants(word):  # a capitalised word: a confusion only in a long word (NAME_CHANGE_MIN_LETTERS)
+        shortest = NAME_CHANGE_MIN_LETTERS if word[:1].isupper() else CONFUSION_MIN_LETTERS
+        return accent_variants(word) | (confusion_variants(word) if _letters(word) >= shortest else set())
+
+    variants = {word: foreign[word][1] if word in foreign else usual_variants(word)
                 for word in candidates if word not in sure_words}
     asked = set().union(*variants.values()) if variants else set()
     asked |= {form.lower() for form in asked if form[:1].isupper()}
     found = (known_words(asked) or set()) if asked else set()
+    # A capitalised word becomes a French word, never a word of another
+    # dictionary (« Pécs » → « Pecs », English).
+    capitals = sorted({f.lower() for word, forms in variants.items() if word[:1].isupper() for f in forms
+                       if f in found})
+    french = ocr_layout._known_in_french(known_words, capitals) if capitals else set()
     fixes = {}
     for word, forms in variants.items():
-        hits = [f for f in forms if f in found and (not f[:1].isupper() or f.lower() in found)]
+        hits = [f for f in forms if f in found and (not f[:1].isupper() or f.lower() in found)
+                and (not f[:1].isupper() or french is None or f.lower() in french)]
         if word in foreign:
             fix = _foreign_fix(foreign[word][0], foreign[word][2], hits, known_words)
             if fix:
@@ -473,7 +516,16 @@ def repair_words(texts, known_words, sure_words=()):
         return texts, {}
     pattern = re.compile(r"(?<![\w'’-])(" + "|".join(re.escape(w) for w in sorted(fixes, key=len, reverse=True))
                          + r")(?![\w'’-])")
-    return [pattern.sub(lambda m: fixes[m.group(1)], text) for text in texts], fixes
+
+    def fixed(text):  # occurrence by occurrence: a capitalised word only where it may change
+        def replace(match):
+            word = match.group(1)
+            if word[:1].isupper() and not _capital_may_change(text, match.start(1), word):
+                return word
+            return fixes[word]
+        return pattern.sub(replace, text)
+
+    return [fixed(text) for text in texts], fixes
 
 
 repair_accents = repair_words  # name of 1.1.0

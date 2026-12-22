@@ -155,6 +155,9 @@ class Reporter:
             line = (f"  Terminé en {format_seconds(fields['seconds'])} → {fields['output']} "
                     f"({ocr_core.plural(fields['pages'], 'page')}, "
                     f"{ocr_core.plural(fields['characters'], 'caractère')})")
+            if fields.get("paddle_cache"):
+                line += (f"\n  Cache PaddleOCR : {fields['paddle_cache']['hits']} image(s) reprise(s), "
+                         f"{fields['paddle_cache']['misses']} lue(s) par PaddleOCR")
         elif kind == "error":
             line = "  Échec : " + fields.get("message", "")
             if fields.get("workdir"):
@@ -655,11 +658,66 @@ def paddle_settings(threads=None, settings=None):
 # ---------------------------------------------------------------------------
 
 PADDLE_CACHE_VARIABLE = "OCR_PADDLE_CACHE"
-PADDLE_CACHE_FORMAT = 1
+# Changed by hand when the way a result is stored changes (2: OCR 1.1.4,
+# model files and kept fields in the key).
+PADDLE_CACHE_FORMAT = 2
 # Packages whose version may change what PaddleOCR reads (models, image
 # reading and resizing, numeric back-end).
 PADDLE_PACKAGES = ("paddleocr", "paddlex", "paddlepaddle", "opencv-contrib-python", "opencv-python",
                    "opencv-python-headless", "numpy", "pillow")
+# The parts of a PaddleOCR page result that the tool reads (raw_result,
+# box_inks), the only ones the cache keeps.  A result restored from the
+# cache refuses any other key (PaddleCacheFieldError): a new field read by
+# the tool is noticed at once, not read as absent.  Both lists are in the
+# key of the cache, with the model files (paddle_model_files).
+PADDLE_RESULT_FIELDS = ("rec_texts", "rec_scores", "rec_boxes", "rec_polys", "doc_preprocessor_res")
+PADDLE_PREPROCESSOR_FIELDS = ("angle", "output_img")
+
+
+class PaddleCacheFieldError(RuntimeError):
+    """A part of a PaddleOCR result that the cache does not keep was read."""
+
+
+class _CachedResult(dict):
+    """A result restored from the cache: only ``fields`` may be read."""
+
+    def __init__(self, fields, values):
+        super().__init__(values)
+        self.fields = fields
+
+    def _check(self, key):
+        if key not in self.fields:
+            raise PaddleCacheFieldError(
+                f"« {key} » n'est pas gardé par le cache PaddleOCR : l'ajouter à PADDLE_RESULT_FIELDS ou "
+                "PADDLE_PREPROCESSOR_FIELDS et à PaddleCache._parts/_page (ocr_pipeline.py).")
+
+    def __getitem__(self, key):
+        self._check(key)
+        return super().__getitem__(key)
+
+    def get(self, key, default=None):
+        self._check(key)
+        return super().get(key, default)
+
+    def __contains__(self, key):
+        self._check(key)
+        return super().__contains__(key)
+
+
+def paddle_model_files():
+    """Path, size and change time of the model files PaddleOCR loads from
+    (``official_models`` in PADDLE_PDX_CACHE_HOME, ~/.paddlex by default;
+    hidden download notes left out): a model downloaded again or replaced
+    changes the key of the cache."""
+    root = Path(os.environ.get("PADDLE_PDX_CACHE_HOME") or Path.home() / ".paddlex") / "official_models"
+    files = []
+    if root.is_dir():
+        for path in sorted(root.rglob("*")):
+            relative = path.relative_to(root)
+            if path.is_file() and not any(part.startswith(".") for part in relative.parts):
+                info = path.stat()
+                files.append([str(relative), info.st_size, info.st_mtime_ns])
+    return files
 
 
 class _ImageShape:
@@ -672,11 +730,14 @@ class _ImageShape:
 class PaddleCache:
     """PaddleOCR results, by image: what ``predict`` returned for the exact
     bytes of an image file, with the same options, the same PaddleOCR
-    settings and the same versions of the packages (PADDLE_PACKAGES).
+    settings, the same versions of the packages (PADDLE_PACKAGES) and the
+    same model files (paddle_model_files).  ``hits`` and ``misses`` count
+    the images found in it and those read by PaddleOCR.
 
     Only the parts of a result that the tool reads are kept (texts, scores,
     boxes, polygons, orientation and turned image, see raw_result and
-    box_inks), with their exact values and types.  The turned image is kept
+    box_inks, PADDLE_RESULT_FIELDS), with their exact values and types; a
+    restored result refuses any other key.  The turned image is kept
     as the turn of the input image that gives it, checked when it is stored,
     or whole when no turn gives it.  A result that would not come back the
     same (checked when it is stored) is not kept.
@@ -691,8 +752,9 @@ class PaddleCache:
             except metadata.PackageNotFoundError:
                 pass
         self.folder = Path(folder).expanduser()
-        self.identity = json.dumps({"format": PADDLE_CACHE_FORMAT, "settings": settings, "versions": versions},
-                                   sort_keys=True, default=str)
+        self.identity = json.dumps({"format": PADDLE_CACHE_FORMAT, "settings": settings, "versions": versions,
+                                    "fields": [PADDLE_RESULT_FIELDS, PADDLE_PREPROCESSOR_FIELDS],
+                                    "models": paddle_model_files()}, sort_keys=True, default=str)
         self.hits = self.misses = 0
 
     @classmethod
@@ -797,8 +859,9 @@ class PaddleCache:
                 image = numpy.ascontiguousarray(numpy.rot90(_input_image(path, kept["mode"]), kept["turns"]))
             elif kept and "shape" in kept:
                 image = _ImageShape(kept["shape"])
-            page["doc_preprocessor_res"] = {"angle": part["pre"]["angle"], "output_img": image}
-        return page
+            page["doc_preprocessor_res"] = _CachedResult(PADDLE_PREPROCESSOR_FIELDS,
+                                                         {"angle": part["pre"]["angle"], "output_img": image})
+        return _CachedResult(PADDLE_RESULT_FIELDS, page)
 
 
 def _input_image(path, mode):
@@ -1429,6 +1492,7 @@ class Job:
         self.raw_pages, self.text_pages = [], []
         self.resolutions = {}            # page → resolution of the image read
         self.garbled = []                # lines dropped as not text of the page: {page, text, cause}
+        self.cache, self.cache_start = None, (0, 0)  # cache of the bench and its counts when the job began
 
     def save_raw(self, n, raw):
         """Raw result of page ``n`` in the work folder (and in --raw-dir)."""
@@ -1451,6 +1515,9 @@ def run(source, args, report, engine, several=False):
     # The GUI removes this folder itself if it ever has to kill the pipeline.
     report.emit("workdir", path=str(work))
     job = Job(source, output, kind, args, work)
+    job.cache = getattr(engine, "cache", None)
+    if job.cache is not None:
+        job.cache_start = (job.cache.hits, job.cache.misses)
     keep_work = False
     try:
         read_stage(job, report, engine)
@@ -1568,8 +1635,11 @@ def recognise_page(job, n, report, engine):
         filtered = median_filtered(image, job.resolutions[n])
         image.unlink(missing_ok=True)
         image = filtered
+    counts = (job.cache.hits, job.cache.misses) if job.cache is not None else None
     raw = engine.recognise(image, report)
     raw["seconds"] = round(time.monotonic() - page_started, 1)
+    if counts is not None:  # images of the page found in the cache of the bench: no measure of speed
+        raw["paddle_cache"] = {"hits": job.cache.hits - counts[0], "misses": job.cache.misses - counts[1]}
     raw["noise"] = {"grain": round(grain, 2), "specks": round(specks, 1)}
     if cleaned:
         raw["median"] = True
@@ -1688,6 +1758,10 @@ def write_stage(job, report, texts, removed, total_applied, started):
     if output.exists() and not args.overwrite:
         raise PipelineError(f"Le fichier {output} a été créé pendant le traitement ; il n'est pas remplacé.")
     numbers = sum(1 for line in removed if line["kind"] == "number")
+    extra = {}
+    if job.cache is not None:  # the bench's cache served: the seconds are no measure of speed
+        extra["paddle_cache"] = {"hits": job.cache.hits - job.cache_start[0],
+                                 "misses": job.cache.misses - job.cache_start[1]}
     # A cancellation arriving now is held back until "done" is sent, so
     # that the GUI never reports "no file written" for a written file.
     with cancellation_deferred():
@@ -1699,7 +1773,7 @@ def write_stage(job, report, texts, removed, total_applied, started):
             removed=removed + [{"page": None, "text": line.strip(), "kind": "classification"}
                                for line in leftovers],
             garbled=job.garbled,
-            corrections=total_applied, seconds=round(time.monotonic() - started, 1),
+            corrections=total_applied, seconds=round(time.monotonic() - started, 1), **extra,
         )
 
 

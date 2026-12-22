@@ -13,7 +13,8 @@ corpus (80 pages, about an hour without the cache).
 For each PDF: RESULTS/tool/<pdf name>/document.txt (the delivered text),
 events.jsonl (the progress events) and run.json (pages, seconds from the
 request to the end of the document: the first one includes the loading of
-PaddleOCR, about 20 s); the raw
+PaddleOCR, about 20 s; with the cache, ``paddle_cache``: images found in it
+and read by PaddleOCR, the seconds being then no measure of speed); the raw
 PaddleOCR results go to RESULTS/tool/raw/<pdf name>/page-N.json, so that a
 layout change can be measured afterwards with ``score.py --raw`` without
 running PaddleOCR again.  Score the delivered texts with:
@@ -101,10 +102,15 @@ def main():
         run = {"pdf": pdf.name, "seconds": round(seconds, 1),
                "pages": done.get("pages") if done else None,
                "corrections": done.get("corrections") if done else None}
+        if done and "paddle_cache" in done:  # images found in the cache / read by PaddleOCR
+            run["paddle_cache"] = done["paddle_cache"]
         (target / "run.json").write_text(json.dumps(run, ensure_ascii=False, indent=1), encoding="utf-8")
         failure = next((e.get("message", "") for e in events if e.get("type") == "error"), "le processus s'est arrêté")
         status = "ok" if done else "ÉCHEC : " + failure[-300:]
-        per_page = f"{seconds / run['pages']:.0f} s/page" if run["pages"] else ""
+        if run.get("paddle_cache", {}).get("hits"):
+            per_page = "(lectures reprises du cache : pas une mesure de vitesse)"
+        else:
+            per_page = f"{seconds / run['pages']:.0f} s/page" if run["pages"] else ""
         print(f"{pdf.stem}: {seconds:.0f} s {per_page} {status}", flush=True)
     if server is not None:
         server.stdin.close()
