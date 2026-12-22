@@ -44,6 +44,9 @@ def build_pages(raw_pages, known_words=None, markdown=False, french_spacing=True
     texts = [t.strip() + "\n" if t.strip() else "" for t in texts]
     # Only on the pages read by the OCR, not on the exact text of a digital PDF.
     scanned = [n for n, raw in enumerate(raw_pages) if raw.get("source") != "pdf"]
+    for n in scanned:
+        texts[n], pages[n].speck_dots = drop_speck_dots(texts[n], known_words)
+        texts[n], pages[n].number_fixes = repair_numbers(texts[n])
     sure = {word for n in scanned for item in pages[n].items if item.score >= CERTAIN_SCORE
             for word in words_of(item.text)}
     repaired, fixes = repair_words([texts[n] for n in scanned], known_words, sure)
@@ -54,6 +57,148 @@ def build_pages(raw_pages, known_words=None, markdown=False, french_spacing=True
 
 
 _SPACE_RUNS = re.compile(r"(?<=\S) {2,}(?=\S)")
+
+# Specks of a very damaged page read as full stops between two words
+# (« qui.suit », « pour.la », « saison. d'estivage », « pour . la »).  A full
+# stop is followed by a capital in French, unless it ends an abbreviation;
+# glued between two words, it belongs to an address or a file name.
+_ABBREVIATIONS = frozenset("""
+    etc env cf resp ex vol chap fig réf ref tél tel art al min max ca no nos nr st ste mme mmes mlle
+    mlles mm dr prof ibid op cit sqq suiv ch av rte bd pl imp sq ann fasc éd ed coll dir trad vs
+    """.split())
+_ADDRESS_ENDINGS = frozenset("""
+    ch com org net fr de it eu info io be li at uk us gov edu int swiss admin pdf doc docx odt xls xlsx
+    ods csv txt rtf jpg jpeg png tif tiff gif svg html htm xml json yml yaml zip gz tar deb rpm py sh bat
+    exe js css md log ini cfg conf odp ppt pptx mp3 mp4 wav
+    """.split())
+_GLUED_DOT = re.compile(r"(?<![\w.@/:-])([^\W\d_]{2,})\.([^\W\d_]{2,})(?![\w@/-]|\.\w)")
+_SPACED_DOT = re.compile(r"(?<![\w.@/:-])([^\W\d_]{2,})\. (?=((?:[^\W\d_]{1,2}['’])?[^\W\d_]{2,})(?![\w@/-]|\.\w))")
+_LONE_DOTS = re.compile(r"(?<=[^\W\d_]) \.(?: \.)* (?=[^\W\d_])")
+
+
+# Letters read for digits in a number, typically with old-style figures
+# (Garamond, Georgia: « 2o25 », « 53o », « I402 », « 384l2 », « 212 ooo »).
+_NUMBER_CHUNK = re.compile(r"(?<![\w'’.,/:-])[0-9oOIilsS]+(?:[.,'’/:][0-9oOIilsS]+)*(?![\w'’/-]|[.,:][\w])")
+_NUMBER_PARTS = re.compile(r"([.,'’/:])")
+# A number in groups of three digits separated by spaces (« 4 850 000 »),
+# whose zeros may be read as o: « 212 ooo », « 75o ooo », « 2 6oo ».
+_SPACED_NUMBER = re.compile(r"(?<![\w'’.,/:-])[0-9oO]{1,3}(?: [0-9oO]{3})+(?![\w'’/-]|[.,:][\w])")
+_PERCENT_AFTER = re.compile(r" ?[%‰]")
+
+
+def _repair_number_part(part, digits_in_chunk, numeric):
+    """``part`` of a number with its letters read for digits replaced, or None.
+
+    ``numeric``: the context says it is a number (« … % »).
+    """
+    digits = sum(c.isdigit() for c in part)
+    letters = len(part) - digits
+    zeros_only = len(part) >= 3 and all(c.isdigit() or c in "oO" for c in part)  # « 6oo »
+    if not letters or not digits or (letters > digits and not zeros_only and not numeric):
+        return None
+    chars = list(part)
+    changed = False
+    sure = digits_in_chunk >= 2 or zeros_only or numeric
+    for i, char in enumerate(chars):
+        if char == "I" or (char in "oOi" and sure):
+            chars[i] = "0" if char in "oO" else "1"
+            changed = True
+    for i, char in enumerate(chars):  # inside the number only (« 12l » may be 12 litres)
+        inside = 0 < i < len(chars) - 1 and chars[i - 1].isdigit() and chars[i + 1].isdigit()
+        if char in "lsS" and inside:
+            chars[i] = "1" if char == "l" else "5"
+            changed = True
+    if changed:  # a number misread elsewhere: its last or first « s » is a 5 too (« 2o2s »)
+        for i in (0, len(chars) - 1):
+            if chars[i] in "sS":
+                chars[i] = "5"
+    result = "".join(chars)
+    return result if result.isdigit() else None
+
+
+def repair_numbers(text):
+    """``(text, fixes)``: numbers whose digits were read as letters repaired.
+
+    A number made of digits and of letters that look like them (o, O → 0;
+    I → 1; l, s, S → 1, 5 inside the number), with no more letters than
+    digits: « 2o25 » → « 2025 », « 53o » → « 530 », « I402 » → « 1402 »,
+    « 384l2 » → « 38412 ».  « O » and « i » need two digits in the number
+    (« O2 » and « i7 » stay), or a number made of digits and o only
+    (« 6oo » → « 600 »), or a percentage (« 1i % » → « 11 % »).  The
+    groups of three digits of a number written with spaces may be all o
+    (« 212 ooo » → « 212 000 »).  A word with any other letter is not a
+    number and stays (« 1er », « 10h30 », « A4 », « CO2 », « MP3 », « 2CV »),
+    and so does a part left with a letter (« 12l », « 1990s »).
+    """
+    fixes = []
+
+    def spaced(match):
+        chunk = match.group()
+        groups = chunk.split(" ")
+        if not any(c.isdigit() for c in groups[0]) or chunk.replace(" ", "").isdigit():
+            return chunk
+        new = " ".join(g.replace("o", "0").replace("O", "0") for g in groups)
+        fixes.append((chunk, new))
+        return new
+
+    def replace(match):
+        chunk = match.group()
+        parts = _NUMBER_PARTS.split(chunk)
+        digits_in_chunk = sum(c.isdigit() for c in chunk)
+        if not digits_in_chunk or not any(c.isalpha() for c in chunk):
+            return chunk
+        numeric = _PERCENT_AFTER.match(match.string, match.end()) is not None
+        out = []
+        for k, part in enumerate(parts):
+            if k % 2 or part.isdigit():
+                out.append(part)
+                continue
+            repaired = _repair_number_part(part, digits_in_chunk, numeric)
+            if repaired is None:
+                return chunk
+            out.append(repaired)
+        new = "".join(out)
+        if new != chunk:
+            fixes.append((chunk, new))
+        return new
+
+    text = _SPACED_NUMBER.sub(spaced, text)
+    return _NUMBER_CHUNK.sub(replace, text), fixes
+
+
+def _elided(word):
+    return re.sub(r"^[^\W\d_]{1,2}['’]", "", word)
+
+
+def drop_speck_dots(text, known_words):
+    """``(text, count)``: full stops read on specks between two words removed.
+
+    A dot glued between two words known to the dictionaries (« qui.suit »)
+    or followed by a space and a word that starts in lower case (« saison.
+    d'estivage »), or standing alone between two words (« pour . la »), is a
+    speck: not after an abbreviation (« etc. », « env. », « p. ex. »: a
+    single letter), nor in an address or a file name (« vs.ch »,
+    « rapport.pdf », a mail, « www… »), nor between numbers.  Needs the
+    dictionaries (``known_words``); without them the text is unchanged.
+    """
+    if known_words is None:
+        return text, 0
+    glued = [m for m in _GLUED_DOT.finditer(text)
+             if m.group(2)[0].islower() and m.group(2).casefold() not in _ADDRESS_ENDINGS
+             and m.group(1).casefold() not in _ABBREVIATIONS]
+    spaced = [m for m in _SPACED_DOT.finditer(text)
+              if m.group(2)[0].islower() and m.group(1).casefold() not in _ABBREVIATIONS]
+    asked = {w for m in glued for w in (m.group(1), m.group(2))}
+    asked |= {w for m in spaced for w in (m.group(1), _elided(m.group(2)))}
+    known = (known_words(sorted(asked)) or set()) if asked else set()
+    cuts = [(m.end(1), " ") for m in glued if m.group(1) in known and m.group(2) in known]
+    cuts += [(m.end(1), "") for m in spaced if m.group(1) in known and _elided(m.group(2)) in known]
+    count = len(cuts)
+    for position, replacement in sorted(cuts, reverse=True):
+        # the dot (and, glued, nothing else) is replaced: « qui.suit » → « qui suit »
+        text = text[:position] + replacement + text[position + 1:]
+    text, lone = _LONE_DOTS.subn(" ", text)
+    return text, count + lone
 
 # Accents misread on a degraded scan (« survéillance », « lièu », « Auçune »,
 # « dóssiers »): each letter may be replaced by another accent of the same

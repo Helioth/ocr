@@ -8,12 +8,12 @@ Le corpus est **entièrement synthétique** : des documents administratifs fran�
 
 | Fichier | Rôle |
 | --- | --- |
-| `corpus_content.py` | Texte et structure des sept documents |
-| `make_corpus.py` | Rendu à 300 DPI, dégradations, PDF image seule (img2pdf), vérité terrain |
-| `metrics.py` | Métriques (CER, WER, ordre de lecture, sauts de ligne, pieds de page restants) |
+| `corpus_content.py` | Texte et structure des neuf documents |
+| `make_corpus.py` | Rendu à 300 DPI (césure automatique par les motifs de Liang de `hyph_fr_CH` pour N), dégradations, PDF image seule (img2pdf), vérité terrain |
+| `metrics.py` | Métriques (CER, WER, ordre de lecture, sauts de ligne, pieds de page restants, traits d'union en trop) |
 | `run_tool.py` | Lance le vrai outil sur les PDF du corpus comme l'interface : un seul processus `ocr_pipeline.py --serve` pour la série, PaddleOCR chargé une fois |
 | `score.py` | Note les textes livrés (`--delivered`) ou rejoue la mise en page sur les résultats bruts de PaddleOCR (`--raw`) |
-| `collect_raw.py` | Résultats bruts de PaddleOCR sans passer par l'outil, avec les réglages de la 1.1.1 et sa vérification de l'orientation (`v111`, par défaut), de la 1.1.0 (`final`), de la 1.0.6 sans OCRmyPDF (`v106`), en pleine résolution avec orientation (`fullres_orient`), ou des essais de la 1.1.1 (`lim2240`, `lim2560`, `lowthr`) |
+| `collect_raw.py` | Résultats bruts de PaddleOCR sans passer par l'outil, avec les réglages de la 1.1.1 et sa vérification de l'orientation (`v111`, par défaut), de la 1.1.0 (`final`), de la 1.0.6 sans OCRmyPDF (`v106`), en pleine résolution avec orientation (`fullres_orient`), ou des essais de la 1.1.1 (`lim2240`, `lim2560`, `lowthr`) ; `--median auto` (par défaut) applique le filtre médian là où l'outil l'applique, `--median always` / `never` sur toutes les pages ou aucune |
 | `run_llm.py` | Mesure de l'étape de correction LLM facultative |
 | `freeze_quality_data.py` | Gèle quelques pages pour le test de qualité (`tests/test_quality.py`) |
 
@@ -28,6 +28,8 @@ Le corpus est **entièrement synthétique** : des documents administratifs fran�
 | K — bulletin d'association (Lato, texte en drapeau) | colonne latérale étroite (21 % de la largeur) à côté de l'article, listes à tirets « – », phrases qui se poursuivent après « de », « et », un nombre ou un nom ; pied « - n - » |
 | L — règlement (Nimbus Mono, équivalent Courier, 12 pt) | 14 articles numérotés « suspendus » : numéro, grand blanc, texte ; en-tête courant |
 | M — rapport annuel (Bookman) | année « 2026 » en titre en haut de page, notes de bas de page « 1 … » « 2 … », tableau de chiffres en bas de la dernière page, page 3 presque vide (titre, deux lignes, tableau) ; pied « Page n » |
+| N — rapport annuel (EB Garamond 12 pt, chiffres anciens) | texte justifié coupé automatiquement en fin de ligne, 45 nombres (« 1 402 », « CHF 4 850 000 », « 9,5 % », « 1er »), liste a) b) c) aux lignes suspendues, tableau de chiffres ; en-tête courant, pied « n » |
+| O — journal d'information (Liberation Serif 11 pt, une page) | colonne étroite en drapeau à droite (agenda, 24 % de la largeur), liste dont le scan perd les tirets après un paragraphe qui finit par un point ; pied « L'Écho de la Vallée – janvier 2027 » et « 1 » |
 
 | Niveau | Dégradation |
 | --- | --- |
@@ -36,8 +38,10 @@ Le corpus est **entièrement synthétique** : des documents administratifs fran�
 | moyen | 200 DPI, ±1,5°, flou, éclairage inégal, contraste réduit, transparence recto-verso, bruit, taches, JPEG q45 |
 | fort | 150 DPI, ±2,8°, flou, éclairage très inégal, contraste faible, transparence, bruit fort, JPEG q30 ; B en photocopie 1 bit ; C page 2 à l'envers |
 | tourne | document A seulement : page 1 tournée de 90°, page 2 de 270°, inclinaison 4° |
+| extrême | A, D, L, N, O : 150 DPI, ±1,5°, flou, encre pâlie (contraste 0,52), éclairage inégal, bruit fort, 1 500 taches de 1 à 3 pixels, transparence légère, JPEG q30 |
+| transparence | C, M, N : 200 DPI, ±1°, verso visible à travers le papier (25 % de son encre, en miroir), JPEG q40 |
 
-Les documents K, L et M (1.1.1) n'existent qu'aux niveaux propre, moyen et fort ; K fort est une photocopie 1 bit. Ils ont été écrits pour le deuxième audit, sans régler l'outil dessus au préalable : chacun vise un défaut relevé par l'audit sur son propre corpus, que l'agent de code ne voit pas (texte en drapeau, colonne latérale, numéros isolés, notes de bas de page, chiffres en bas de page).
+Les documents K, L et M (1.1.1), N et O (1.1.2) existent aux niveaux propre, moyen et fort, plus extrême ou transparence pour certains ; K fort est une photocopie 1 bit. N et O ont été écrits pour le troisième audit, chacun pour un défaut qu'il relève (chiffres anciens, césure, colonne étroite à droite, liste sans tirets). Le niveau transparence a d'abord été rendu avec 42 % de l'encre du verso : PaddleOCR lisait alors le verso en miroir comme une vraie ligne sur presque toutes les pages, bien au-delà de ce que montre un scan ordinaire ; 25 % reste nettement visible. Ils ont été écrits pour le deuxième audit, sans régler l'outil dessus au préalable : chacun vise un défaut relevé par l'audit sur son propre corpus, que l'agent de code ne voit pas (texte en drapeau, colonne latérale, numéros isolés, notes de bas de page, chiffres en bas de page).
 
 La vérité terrain (`corpus/truth/*.json`) liste pour chaque page les « unités » dans l'ordre de lecture (titre, paragraphe, élément de liste, ligne de tableau) ; les en-têtes, pieds et numéros de page n'en font pas partie, puisque l'outil doit les retirer.
 
@@ -53,14 +57,14 @@ La vérité terrain (`corpus/truth/*.json`) liste pour chaque page les « unité
 
 ## Utilisation
 
-Prérequis : le Python de PaddleOCR (numpy, OpenCV, Pillow), `img2pdf`, les polices Carlito, Liberation et DejaVu (`fonts-crosextra-carlito fonts-liberation fonts-dejavu-core`).
+Prérequis : le Python de PaddleOCR (numpy, OpenCV, Pillow), `img2pdf`, les polices Carlito, Liberation, DejaVu, Lato, Bookman, Nimbus Mono et EB Garamond (`fonts-crosextra-carlito fonts-liberation fonts-dejavu-core fonts-lato fonts-urw-base35 fonts-ebgaramond-extra`), les motifs de césure `hyphen-fr`.
 
 ```bash
 cd ~/Applications/OCR
-# 1. Corpus (26 PDF, 55 pages ; deux minutes environ)
+# 1. Corpus (40 PDF, 80 pages ; trois minutes environ)
 ~/paddleocr/.venv/bin/python bench/make_corpus.py --out bench/corpus
 
-# 2. L'outil complet sur tout le corpus (environ 50 s par page, trois quarts d'heure en tout)
+# 2. L'outil complet sur tout le corpus (environ 45 s par page, une heure en tout)
 nice -n 19 python3 bench/run_tool.py --out bench/results/tool --threads 4
 python3 bench/score.py --delivered bench/results/tool
 
@@ -76,6 +80,62 @@ python3 bench/run_llm.py --raw bench/results/tool/raw --model gemma3:4b --dry-ru
 ```
 
 `bench/corpus` et `bench/results` ne sont pas suivis par Git.
+
+## Résultats de la version 1.1.2
+
+Corpus entier (40 PDF, 80 pages, documents A à D et K à O). Mise en page de chaque version rejouée sur les résultats bruts de PaddleOCR (`collect_raw.py`, réglages de détection de la 1.1.1, identiques en 1.1.2) : sans filtre pour la 1.1.1 (`--median never`), avec le filtre médian décidé comme dans l'outil pour la 1.1.2 (`--median auto`) ; mêmes métriques pour les deux ; CER et WER en %.
+
+| niveau | pages | CER 1.1.1 → 1.1.2 | WER 1.1.1 → 1.1.2 | sauts R / P 1.1.1 → 1.1.2 | pieds restants | traits d'union en trop |
+| --- | --- | --- | --- | --- | --- | --- |
+| propre | 18 | 0,34 → 0,04 | 1,13 → 0,26 | 100 / 97 → 100 / 100 | 2 → 0 | 2 → 0 |
+| léger | 8 | 0,01 → 0,01 | 0,11 → 0,11 | 100 / 100 → 100 / 100 | 0 → 0 | 0 → 0 |
+| moyen | 18 | 0,38 → 0,28 | 1,71 → 1,27 | 100 / 97 → 100 / 100 | 1 → 1 | 2 → 0 |
+| fort | 18 | 0,91 → 0,77 | 5,21 → 4,57 | 100 / 97 → 100 / 100 | 1 → 1 | 2 → 0 |
+| tourne | 2 | 0,06 → 0,06 | 0,53 → 0,53 | 100 / 100 → 100 / 100 | 0 → 0 | 0 → 0 |
+| extrême | 9 | 7,76 → 4,88 | 22,86 → 16,96 | 98 / 98 → 100 / 98 | 0 → 0 | 0 → 0 |
+| transparence | 7 | 9,12 → 1,87 | 10,55 → 2,24 | 93 / 100 → 96 / 100 | 0 → 0 | 2 → 0 |
+| **total** | 80 | **1,87 → 0,93** | 5,20 → 3,52 | 99 / 98 → 100 / 100 | 4 → 2 | 8 → 0 |
+
+L'outil complet (`run_tool.py`, un seul processus `--serve`) sur les niveaux extrême et transparence (8 documents, 18 pages, 4 fils, `nice -n 19`, machine chargée) : extrême 4,83 % (44 s par page), transparence 1,87 % (39 s par page), à 0,05 point près les chiffres de la mise en page rejouée. Le journal dit, pour chaque page extrême, « image très bruitée (grain 4,0, 7,0 points isolés pour 10 000 pixels), nettoyée au préalable par un filtre médian 3 × 3 », et compte les lignes illisibles écartées. `score.py --delivered`, qui cherche les pieds de toutes les pages dans tout le document, y compte un pied restant pour N à chacun des deux niveaux : c'est la ligne de tableau « Aides versées 1205640 1 287 905 », où il trouve le numéro de page « 1 » ; page par page, il n'en reste aucun.
+
+- Un seul document est moins bon qu'en 1.1.1 : B fort (photocopie 1 bit), 0,62 → 0,68 %, par le filtre médian (un séparateur de milliers et un point-virgule perdus, « nLPD » lu « nL PD », contre « 3,9 % » et « Kälin » retrouvés). Aucun autre document ne perd un caractère.
+- Les deux pieds restants sont ceux de O moyen et O fort, document d'une page dont le numéro « 1 » n'a pas été lu : sans numéro ni répétition, rien ne distingue cette ligne du texte. O propre (2,14 → 0,00 %), où le numéro est lu, est retiré par la règle de la ligne au bord qui finit par le numéro de la page.
+- Sauts de ligne sous 95 % dans un document : L extrême (précision 93 %), O extrême (94 %), M transparence (rappel 92 %), N transparence (94 %), tous sur des lignes du verso ou des taches lues comme du texte. O extrême reste le pire document (16,6 %) : à 150 DPI avec encre pâlie, la gouttière étroite entre l'article et l'agenda disparaît et PaddleOCR détecte des boîtes qui la traversent, si bien que les deux colonnes se mêlent.
+- Chiffres anciens de N (EB Garamond), nombres justes sur 45, 1.1.1 → 1.1.2 : propre 26 → 45, moyen 31 → 42, fort 25 → 39, extrême 23 → 29, transparence 31 → 44. « 1er », lu « ier » en Garamond, n'est pas corrigé : « ier » peut être un mot ailleurs.
+- Traits d'union en fin de ligne : 8 mots coupés gardaient leur trait d'union en 1.1.1, aucun en 1.1.2. Sur 1 519 coupures typographiques fabriquées (motifs de Liang sur des textes français), 5 sont gardées à tort (0,3 %, mots anglais : « foot-note », « hyphe-nation »…) ; les 14 composés de l'essai (« porte-parole », « Jean-Pierre »…) gardent le leur.
+
+### Filtre médian sélectif
+
+Chaque page est mesurée avant PaddleOCR, à l'échelle des traits (image moyennée à 75 DPI) : **grain** du papier (estimation d'Immerkær : réponse d'un laplacien, moyennée par carrés de 8 × 8, 20e centile, c'est-à-dire le papier blanc et non les lettres), et **points isolés** (pixels sombres seuls dans leur fenêtre de 5 × 5, pour 10 000 pixels). Une image sous 250 DPI est d'abord agrandie à 300 DPI (bilinéaire, comme `pdftoppm`), pour la mesure comme pour le filtre. La page passe par un filtre médian 3 × 3 si le grain atteint 2,6 ou si les points isolés atteignent 20. La mesure prend 0,14 s par page au repos, 0,4 à 0,6 s sous charge.
+
+| niveau (corpus) | grain | points isolés | filtrée |
+| --- | --- | --- | --- |
+| propre | 0,00 | 0 à 1,7 | non |
+| léger | 0,79 à 0,82 | 0 à 0,9 | non |
+| transparence | 1,14 à 1,19 | 0,8 à 1,6 | non |
+| moyen, tourne | 2,03 à 2,15 | 3,2 à 12,2 | non |
+| fort, scans gris | 3,02 à 3,25 | 3,5 à 10 | oui |
+| fort, photocopies 1 bit (B, K) | 6,9 à 7,2 (B), 1,5 à 1,7 (K) | 104 à 117 (B), 38 à 41 (K) | oui |
+| extrême | 3,89 à 4,05 | 4,4 à 7,0 | oui |
+
+Effet du filtre, mise en page de la 1.1.2 (CER en %, sans filtre → avec la décision de l'outil) :
+
+| niveau | sans filtre | avec | par document |
+| --- | --- | --- | --- |
+| extrême | 7,62 | 4,88 | A −0,11, D −0,04, L −0,99, N −4,87, O −10,91 |
+| fort | 0,80 | 0,77 | B +0,06, D −0,04, K −0,09, M −0,19, N −0,18, autres inchangés |
+| moyen (si toutes ses pages étaient filtrées) | 0,28 | 0,24 | mais N moyen +0,09 : non filtré |
+| transparence (si filtrée, avant la règle des lignes illisibles) | 8,80 | 14,12 | M +21 : le filtre amincit les lettres d'une page en JPEG et rend le verso plus lisible ; non filtrée |
+
+Le seuil de grain (2,6) est entre les pages moyennes (2,15 au plus) et les pages fortes (3,02 au moins) ; celui des points isolés (20) au-dessus de toutes les pages en gris (12,2 au plus) et sous les photocopies (38 au moins). Sur une page fabriquée par les tests (`tests/fakes.synthetic_scan`), la mesure d'une image à 150 DPI est à 10 % près celle de la même page rendue à 300 DPI. Pages fabriquées comme celles du niveau extrême, mais avec moins de bruit du capteur : filtrées dès un écart-type de 11 à 12 (grain 2,7 à 3,3) ; à 8 ou 10 (grain 1,8 à 2,5), non filtrées, et le filtre n'y gagnerait que 0 à 0,34 point (A −0,34, D −0,23, N 0,00, une page chacun).
+
+### Transparence recto-verso
+
+Une boîte lue avec une assurance de moins de 0,80, de deux mots au moins, dont les mots connus des dictionnaires font moins de 25 % des lettres, est écartée (le texte du verso lu en miroir : « 29nnoz19q 29b 39vs »). Mise en page rejouée : transparence 8,80 → 1,87 % (C 3,46 → 0,73, M 28,00 → 4,73, N 2,07 → 1,13) ; aucune autre page du banc ne change. Avec 42 % de l'encre du verso (premier rendu du niveau) : 40,10 → 6,07 %. Restent les fragments d'un seul mot (« as1iima4 », « sose ») : un mot seul peut être un nom mal lu, il est gardé ; et une ligne du verso collée par PaddleOCR au bout d'une vraie ligne.
+
+### Page tournée
+
+Page dense tournée de 90° puis de 270° (ligne de commande, 4 fils, `nice -n 19`) : 61 s et 61 s en 1.1.0, 62 s et 62 s en 1.1.2 (rapport 1,02) ; la 1.1.1 la lisait deux fois. Une page lue tournée avec au moins 100 caractères et une assurance moyenne d'au moins 0,95 n'est plus relue droite ; les pages du banc que le classificateur tournait à tort (M moyen page 3, peu de texte) sont toujours relues.
 
 ## Résultats de la version 1.1.1
 

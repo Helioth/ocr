@@ -30,7 +30,9 @@ arguments, 130 cancelled.
 
 import argparse
 import contextlib
+import difflib
 import json
+import math
 import os
 import queue
 import re
@@ -457,12 +459,16 @@ def _page_list(numbers):
 def text_layer_pages(info, pages, mode, coverage=None):
     """Pages whose text layer is used, and the messages that explain the choice.
 
-    Returns ``(pages, logs, warnings)``.  "ignore": none.  "use": every page
-    with text.  "auto": every page with text, except the scanned ones (images
-    over FULL_PAGE_IMAGE of the page: the text there is a stamp, a copier's
-    or an earlier OCR, of unknown quality and often partial) and those of an
-    earlier OCR (invisible « GlyphLessFont »).  ``coverage`` comes from
-    page_image_coverage (None: unknown, no page counts as scanned).
+    Returns ``(pages, logs, warnings, compared)``.  "ignore": none.  "use":
+    every page with text.  "auto": every page with text, except those of an
+    earlier OCR (invisible « GlyphLessFont ») and the pages covered by an
+    image (over FULL_PAGE_IMAGE of the page), returned in ``compared``: such
+    a page is a scan whose text is a stamp, a copier's OCR or an earlier
+    one, of unknown quality and often partial, or a digital page drawn on a
+    background image (a letterhead).  It is read by the OCR, and its text
+    layer is kept only if it agrees with that reading (layer_agreement).
+    ``coverage`` comes from page_image_coverage (None: unknown, no page
+    counts as covered by an image).
     """
     with_text = {n for n in info["pages"] if n <= pages}
     scanned = {n for n, share in (coverage or {}).items() if share >= FULL_PAGE_IMAGE}
@@ -471,24 +477,41 @@ def text_layer_pages(info, pages, mode, coverage=None):
         if with_text:
             logs.append("Le PDF contient déjà du texte : il est ignoré (option « ignorer »), "
                         "les pages sont relues par l'OCR.")
-        return set(), logs, warnings
+        return set(), logs, warnings, set()
     if mode == "use":
         stamped = with_text & scanned
         if stamped:
             warnings.append(f"{_page_list(stamped).capitalize()} : image numérisée dont seul le texte intégré "
                             "est repris (option « utiliser ») ; ce texte peut être partiel (tampon, OCR d'un "
                             "copieur).")
-        return with_text, logs, warnings
+        return with_text, logs, warnings, set()
     if info["ocr_layer"]:
         logs.append("Le PDF contient déjà du texte d'un OCR précédent : il est ignoré, les pages sont relues "
                     "par l'OCR.")
-        return set(), logs, warnings
-    ignored = with_text & scanned
-    if ignored:
-        warnings.append(f"{_page_list(ignored).capitalize()} : image numérisée qui contient aussi du texte "
-                        "(tampon, OCR d'un copieur ou d'un logiciel) ; ce texte est ignoré et la page est relue "
-                        "par l'OCR (en ligne de commande, --text-layer use le reprend).")
-    return with_text - scanned, logs, warnings
+        return set(), logs, warnings, set()
+    compared = with_text & scanned
+    if compared:
+        logs.append(f"{_page_list(compared).capitalize()} : image pleine page qui contient aussi du texte "
+                    "intégré ; la page est lue par l'OCR, et son texte intégré n'est repris que s'il "
+                    "concorde avec cette lecture.")
+    return with_text - scanned, logs, warnings, compared
+
+
+# Share of the characters that the text layer of a page covered by an image
+# and the OCR reading of the page must have in common for the layer to be
+# kept: a digital page drawn on a letterhead image agrees with its reading
+# almost character for character (the OCR misreads a few at most); a stamp
+# or a copier's OCR does not, and a copier's OCR better than ours is not to
+# be expected.
+LAYER_AGREEMENT = 0.995
+
+
+def layer_agreement(layer_text, ocr_text):
+    """Share of characters common to the two texts of a page (spaces ignored)."""
+    a, b = "".join(layer_text.split()), "".join(ocr_text.split())
+    if not a or not b:
+        return 0.0
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
 def text_layer_raw_pages(pdf, password=None):
@@ -657,21 +680,138 @@ def raw_result(page, png=None):
 EMPTY_RESULT = {"texts": [], "scores": [], "boxes": [], "polys": [], "angle": None, "width": 0, "height": 0}
 
 
+# A page turned by the orientation classifier is read once more as it is,
+# unless the turned reading is plainly right: at least TRUSTED_TURN_CHARS
+# characters read with a mean score of TRUSTED_TURN_SCORE.  Measured: the
+# pages rightly turned read at 0.983 to 0.999 (text, a table of figures,
+# a damaged page upside down), a page wrongly turned at 0.77 (noise).
+TRUSTED_TURN_SCORE = 0.95
+TRUSTED_TURN_CHARS = 100
+
+
+def plainly_read(raw):
+    """A reading of many characters, read with confidence (mean score per character)."""
+    texts, scores = raw.get("texts") or [], raw.get("scores") or []
+    chars = sum(len(str(text)) for text in texts)
+    if chars < TRUSTED_TURN_CHARS:
+        return False
+    return sum(len(str(text)) * float(score) for text, score in zip(texts, scores)) / chars >= TRUSTED_TURN_SCORE
+
+
+# Very noisy pages are cleaned by a 3 × 3 median filter before PaddleOCR
+# reads them: grain and specks no longer break the letters nor pass for
+# signs.  Two measures, either one decides:
+# - the grain of the paper, at the scale of the letter strokes: the page is
+#   averaged down to NOISE_DPI (blocks of 4 × 4 pixels at 300 DPI); the
+#   absolute response to the Laplacian-difference mask, divided by 6 and
+#   multiplied by √(π/2), estimates the noise (Immerkær); it is averaged in
+#   squares of 8 × 8 points (2.7 mm), and the grain is the value that only a
+#   fifth of the squares are below: the blank paper, whatever the amount of
+#   text.  Measured on the bench (bench/README.md): clean or ordinary scans
+#   0 to 2.2 (the filter does not help them), show-through with JPEG 40 at
+#   most 1.2 (it would thin their letters), badly damaged scans at 150 DPI
+#   3.0 to 4.1: from NOISY_PAGE up;
+# - the isolated specks of a black and white photocopy, whose paper has no
+#   grain: dark pixels with at most 4 dark pixels in the 5 × 5 square around
+#   them, per 10 000 pixels.  Measured: at most 12 on the other pages of the
+#   bench (dark grains of the ordinary scans), 38 to 117 on the photocopies:
+#   from SPECKLED_PAGE up.
+# An image below 250 DPI is measured, and filtered, brought to 300 DPI, as
+# pdftoppm renders the same scan in a PDF.
+NOISE_DPI = 75
+NOISY_PAGE = 2.6
+SPECKLED_PAGE = 20.0
+
+
+def _page_pixels(path, dpi):
+    """Grey levels of a page image at 300 DPI or more (an image below 250 DPI is enlarged)."""
+    import numpy
+    from PIL import Image
+    with Image.open(path) as image:
+        grey = image.convert("L")
+        if dpi < 250:
+            grey = grey.resize((round(grey.width * DPI / dpi), round(grey.height * DPI / dpi)), Image.BILINEAR)
+            dpi = DPI
+    return numpy.asarray(grey, dtype=numpy.float32), dpi
+
+
+def page_noise(path, dpi=DPI):
+    """``(grain, specks)`` of a page image, the two measures above."""
+    import numpy
+    grey, dpi = _page_pixels(path, dpi)
+    factor = max(1, round(dpi / NOISE_DPI))
+    height, width = (grey.shape[0] // factor) * factor, (grey.shape[1] // factor) * factor
+    if height < 20 * factor or width < 20 * factor:
+        return 0.0, 0.0
+    g = grey[:height, :width].reshape(height // factor, factor, width // factor, factor).mean(axis=(1, 3))
+    response = numpy.abs(g[:-2, :-2] + g[:-2, 2:] + g[2:, :-2] + g[2:, 2:]
+                         - 2 * (g[:-2, 1:-1] + g[2:, 1:-1] + g[1:-1, :-2] + g[1:-1, 2:]) + 4 * g[1:-1, 1:-1])
+    rows, columns = response.shape[0] // 8, response.shape[1] // 8
+    squares = response[:rows * 8, :columns * 8].reshape(rows, 8, columns, 8).mean(axis=(1, 3))
+    grain = float(numpy.percentile(squares, 20)) * math.sqrt(math.pi / 2) / 6
+    paper = float(numpy.percentile(grey[::4, ::4], 90))
+    dark = grey < 0.5 * paper
+    counts = numpy.zeros((dark.shape[0] + 1, dark.shape[1] + 1), dtype=numpy.int32)
+    counts[1:, 1:] = dark.cumsum(axis=0, dtype=numpy.int32).cumsum(axis=1, dtype=numpy.int32)
+    around = counts[5:, 5:] - counts[:-5, 5:] - counts[5:, :-5] + counts[:-5, :-5]  # dark pixels in 5 × 5
+    specks = float((dark[2:-2, 2:-2] & (around <= 4)).mean()) * 1e4
+    return grain, specks
+
+
+def noisy_page(grain, specks):
+    return grain >= NOISY_PAGE or specks >= SPECKLED_PAGE
+
+
+def image_dpi(path, frame=1):
+    """Resolution of page ``frame`` (1, 2…) of an image file: its own when
+    plausible, else that of an A4 page of its size."""
+    from PIL import Image
+    with Image.open(path) as image:
+        try:
+            image.seek(frame - 1)
+        except (EOFError, ValueError):
+            image.seek(0)
+        stated = image.info.get("dpi")
+        long_side = max(image.size)
+    try:
+        value = float(stated[0]) if stated else 0.0
+    except (TypeError, ValueError, IndexError):
+        value = 0.0
+    return value if 100 <= value <= 1200 else max(50.0, long_side / 11.69)
+
+
+def median_filtered(png, dpi=DPI):
+    """A copy of the page image cleaned by a 3 × 3 median filter (next to it).
+
+    An image below 250 DPI is first brought to 300 DPI (bilinear, as
+    pdftoppm renders a scan of a PDF), so that the filter has the same
+    effect, measured on the bench, whatever the source."""
+    from PIL import Image, ImageFilter
+    target = png.with_name(f"{png.stem}-median{png.suffix}")
+    with Image.open(png) as image:
+        if dpi < 250:
+            scale = DPI / dpi
+            image = image.resize((round(image.width * scale), round(image.height * scale)), Image.BILINEAR)
+        image.filter(ImageFilter.MedianFilter(3)).save(target)
+    return target
+
+
 def read_page(predict, png):
     """Raw result of one page image, ``predict(path, **options)`` being
     PaddleOCR's.
 
     The orientation classifier sometimes turns an upright page that has
     little text (a table, a few lines): the page is then read upside down,
-    as noise.  So a page it turns is also read as it is, and the reading
-    with more letters read with confidence (ocr_layout.reading_weight) is
-    kept; ``rejected_angle`` records a turn that was not kept.
+    as noise.  So a page it turns is also read as it is, unless the turned
+    reading is plainly right (plainly_read), and the reading with more
+    letters read with confidence (ocr_layout.reading_weight) is kept;
+    ``rejected_angle`` records a turn that was not kept.
     """
     result = predict(str(png))
     if not result:
         return dict(EMPTY_RESULT)
     raw = raw_result(result[0], png)
-    if raw["angle"] in (90, 180, 270):
+    if raw["angle"] in (90, 180, 270) and not plainly_read(raw):
         upright = predict(str(png), use_doc_orientation_classify=False)
         if upright:
             plain = raw_result(upright[0], png)
@@ -823,16 +963,17 @@ class SpellChecker:
             return None
         return {line.strip() for line in completed.stdout.splitlines() if line.strip()}
 
-    def known_words(self, words):
-        """Subset of ``words`` known to at least one dictionary; None if the check failed."""
+    def known_words(self, words, french_only=False):
+        """Subset of ``words`` known to at least one dictionary (to the French
+        one with ``french_only``); None if the check failed."""
         words = set(words)
-        unknown = self.unknown(words)
+        unknown = self.unknown(words, french_only)
         return None if unknown is None else words - unknown
 
-    def unknown(self, words):
+    def unknown(self, words, french_only=False):
         """Subset of ``words`` that no dictionary knows; None if the check failed."""
         remaining = set(words)
-        for dictionary in self.dictionaries:
+        for dictionary in self.dictionaries[:1] if french_only else self.dictionaries:
             if not remaining:
                 break
             flagged = self._flagged(dictionary, sorted(remaining))
@@ -941,6 +1082,16 @@ def _page_notes(number, total, page):
         details.append(f"inclinaison de {french_number(abs(page.skew))}° compensée")
     if page.dropped:
         details.append(f"{ocr_core.plural(page.dropped, 'tache écartée', 'taches écartées')}")
+    if page.garbled:
+        details.append(ocr_core.plural(len(page.garbled), "ligne illisible écartée", "lignes illisibles écartées")
+                       + " (texte du verso vu par transparence, ou taches lues comme des lettres)")
+    if page.speck_dots:
+        details.append(ocr_core.plural(page.speck_dots, "point parasite retiré", "points parasites retirés")
+                       + " (tache lue comme un point entre deux mots)")
+    if page.number_fixes:
+        details.append(("nombres corrigés" if len(page.number_fixes) > 1 else "nombre corrigé")
+                       + " (lettre lue pour un chiffre) : "
+                       + ", ".join(f"{wrong} → {right}" for wrong, right in page.number_fixes))
     if page.word_fixes:
         details.append(("mots corrigés" if len(page.word_fixes) > 1 else "mot corrigé")
                        + " (accent ou lettre mal lus, d'après les dictionnaires) : "
@@ -986,7 +1137,16 @@ def run(source, args, report, engine, several=False):
         raise PipelineError(f"Fichier introuvable : {source}")
     if output == source:
         raise PipelineError("Le fichier de sortie serait le document lui-même ; choisis un autre nom.")
-    if not output.parent.is_dir() or not os.access(output.parent, os.W_OK):
+    if not output.parent.exists() and args.output_dir:
+        try:  # --output-dir names a folder to fill: created like « mkdir -p »
+            output.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise PipelineError(f"Impossible de créer le dossier de sortie {output.parent} "
+                                f"({error.strerror or error}).") from None
+    if not output.parent.is_dir():
+        raise PipelineError(f"Le dossier {output.parent} n'existe pas. "
+                            "Choisis un dossier existant (option --output ou --output-dir).")
+    if not os.access(output.parent, os.W_OK):
         raise PipelineError(f"Impossible d'écrire dans le dossier {output.parent} (lecture seule ?). "
                             "Choisis un autre dossier de sortie (option --output-dir).")
     if output.exists() and not output.is_file():
@@ -1014,11 +1174,12 @@ def run(source, args, report, engine, several=False):
             pages, password = open_pdf(source, args.password)
             info = inspect_text_layer(source, password)
             coverage = page_image_coverage(source, pages, password) if info["pages"] else None
-            from_text, layer_logs, layer_warnings = text_layer_pages(info, pages, args.text_layer, coverage)
+            from_text, layer_logs, layer_warnings, compared = text_layer_pages(info, pages, args.text_layer,
+                                                                               coverage)
         else:
             images = image_pages(source, work)
             pages, info, from_text = len(images), {"pages": {}, "ocr_layer": False}, set()
-            layer_logs, layer_warnings, password = [], [], None
+            layer_logs, layer_warnings, password, compared = [], [], None, set()
         report.log(f"{'PDF' if kind == 'PDF' else 'Image ' + kind} : {source.name} — {ocr_core.plural(pages, 'page')}")
         report.log(f"Résultat : {output}")
         for message in layer_logs:
@@ -1035,8 +1196,8 @@ def run(source, args, report, engine, several=False):
                         + pages * (WEIGHT_LAYOUT + (WEIGHT_LLM if use_llm else 0))
                         + (WEIGHT_PADDLE_INIT if scanned and engine.ocr is None else 0))
         raw_pages = [None] * pages
+        text_pages = text_layer_raw_pages(source, password) if from_text or compared else []
         if from_text:
-            text_pages = text_layer_raw_pages(source, password)
             for n in from_text:
                 if n <= len(text_pages):
                     raw_pages[n - 1] = text_pages[n - 1]
@@ -1046,12 +1207,27 @@ def run(source, args, report, engine, several=False):
         report.stage(2, total_stages, "Reconnaissance du texte (PaddleOCR)")
         if not scanned:
             report.log("Aucune page à reconnaître.")
+        resolutions = {}
         for n in scanned:
             image = render_page(source, n, work, password) if kind == "PDF" else images[n - 1]
             report.advance(WEIGHT_RENDER)
             page_started = time.monotonic()
+            try:
+                resolutions[n] = DPI if kind == "PDF" else image_dpi(source, n)  # the page copy has lost it
+                grain, specks = page_noise(image, resolutions[n])
+            except (ImportError, OSError, ValueError) as exc:  # not measurable: PaddleOCR will say why
+                print(f"Bruit de la page {n} non mesuré : {exc}", file=sys.stderr)
+                grain, specks = 0.0, 0.0
+            cleaned = noisy_page(grain, specks)
+            if cleaned:
+                filtered = median_filtered(image, resolutions[n])
+                image.unlink(missing_ok=True)
+                image = filtered
             raw = engine.recognise(image, report)
             raw["seconds"] = round(time.monotonic() - page_started, 1)
+            raw["noise"] = {"grain": round(grain, 2), "specks": round(specks, 1)}
+            if cleaned:
+                raw["median"] = True
             image.unlink(missing_ok=True)  # 26 MB a page; the recognised result is kept
             raw_pages[n - 1] = raw
             (work / f"page-{n:04d}.json").write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
@@ -1059,7 +1235,12 @@ def run(source, args, report, engine, several=False):
                 target = Path(args.raw_dir) / source.stem
                 target.mkdir(parents=True, exist_ok=True)
                 (target / f"page-{n}.json").write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
-            report.log(f"Page {n}/{pages} lue en {format_seconds(raw['seconds'])}.")
+            if raw.get("median"):
+                report.log(f"Page {n}/{pages} lue en {format_seconds(raw['seconds'])} ; image très bruitée "
+                           f"(grain {french_number(grain)}, {french_number(specks)} points isolés pour "
+                           "10 000 pixels), nettoyée au préalable par un filtre médian 3 × 3.")
+            else:
+                report.log(f"Page {n}/{pages} lue en {format_seconds(raw['seconds'])}.")
             report.advance(WEIGHT_PADDLE)
         raw_pages = [r if r is not None else {"texts": [], "scores": [], "boxes": []} for r in raw_pages]
 
@@ -1071,12 +1252,35 @@ def run(source, args, report, engine, several=False):
                         "les mots coupés en fin de ligne sont recollés sans vérification.")
         known = checker.known_words if checker.available else None
         analysed, texts = ocr_core.build_pages(raw_pages, known, markdown=args.markdown)
+        for n in sorted(n for n in compared if n <= len(text_pages)):
+            with_layer = raw_pages[:n - 1] + [text_pages[n - 1]] + raw_pages[n:]
+            layer_analysed, layer_texts = ocr_core.build_pages(with_layer, known, markdown=args.markdown)
+            share = layer_agreement(layer_texts[n - 1], texts[n - 1])
+            percent = french_number(100 * share).removesuffix(",0")
+            if share >= LAYER_AGREEMENT:  # this page only: the others keep their reading
+                raw_pages[n - 1], analysed[n - 1], texts[n - 1] = with_layer[n - 1], layer_analysed[n - 1], \
+                    layer_texts[n - 1]
+                from_text.add(n)
+                scanned.remove(n)
+                report.log(f"Page {n} : texte intégré repris tel quel : il concorde à {percent} % avec la "
+                           "lecture de l'OCR (page numérique posée sur une image de fond).")
+            else:
+                report.warn(f"Page {n} : image pleine page dont le texte intégré diffère de la lecture de "
+                            f"l'OCR (concordance {percent} % : tampon, OCR d'un copieur ou d'un logiciel) ; "
+                            "la lecture de l'OCR est gardée (en ligne de commande, --text-layer use reprend "
+                            "le texte intégré).")
         areas = ocr_layout.lost_number_areas(analysed) if scanned and engine.ocr is not None else []
         if areas:
             def page_image(number):
                 if kind == "PDF":
-                    return render_page(source, number, work, password)
-                return image_pages(source, work, only=number)[0]
+                    image = render_page(source, number, work, password)
+                else:
+                    image = image_pages(source, work, only=number)[0]
+                if not raw_pages[number - 1].get("median"):
+                    return image
+                cleaned = median_filtered(image, resolutions.get(number, DPI))  # the image that was read
+                image.unlink(missing_ok=True)
+                return cleaned
             recovered = recover_list_numbers(areas, raw_pages, page_image, engine.predict, work)
             for number, token in recovered:
                 report.log(f"Page {number} : numéro de liste « {token} » retrouvé par une seconde lecture, "

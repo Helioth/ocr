@@ -30,7 +30,7 @@ from pathlib import Path
 BENCH = Path(__file__).resolve().parent
 ROOT = BENCH.parent
 PADDLE_PYTHON = Path(os.environ.get("OCR_PADDLE_PYTHON") or Path.home() / "paddleocr" / ".venv" / "bin" / "python")
-LEVELS = ["propre", "leger", "moyen", "fort", "tourne"]
+LEVELS = ["propre", "leger", "moyen", "fort", "tourne", "extreme", "transparence"]
 
 
 def main():
@@ -38,7 +38,7 @@ def main():
     parser.add_argument("--out", required=True)
     parser.add_argument("--corpus", default=str(BENCH / "corpus"))
     parser.add_argument("--levels", default=",".join(LEVELS))
-    parser.add_argument("--docs", default="A,B,C,D,K,L,M")
+    parser.add_argument("--docs", default="A,B,C,D,K,L,M,N,O")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--model", help="Ollama model for the correction step (default: none)")
     parser.add_argument("--skip-existing", action="store_true")

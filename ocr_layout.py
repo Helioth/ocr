@@ -36,6 +36,7 @@ tab-separated cells) or Markdown.
 
 import difflib
 import math
+import inspect
 import re
 import statistics
 
@@ -59,6 +60,8 @@ LOCAL_MARGIN_LINES = 6      # lines before and after a line that give its left m
 
 # Page orientation and reliability
 LOW_PAGE_SCORE = 0.85       # mean recognition score below: the page is reported
+GARBLED_SCORE = 0.80        # a box read below this, made of words unknown to the dictionaries: dropped
+GARBLED_KNOWN_SHARE = 0.25  # ... when less than this share of its words is known
 
 _CJK = re.compile(r"[\u2e80-\u2fff\u3000-\u303f\u3040-\u30ff\u3100-\u31ff\u3400-\u4dbf\u4e00-\u9fff"
                   r"\ua000-\ua4cf\uac00-\ud7af\uf900-\ufaff]")
@@ -213,6 +216,9 @@ class PageAnalysis:
         self.furniture_lines = []       # the same, as (text, "number" or "running")
         self.blocks = []
         self.word_fixes = []            # (wrong, right): misread words corrected (ocr_core.repair_words)
+        self.speck_dots = 0             # full stops read on specks, removed (ocr_core.drop_speck_dots)
+        self.number_fixes = []          # (wrong, right): letters read for digits (ocr_core.repair_numbers)
+        self.garbled = []               # boxes dropped as unreadable (drop_garbled_boxes)
 
     @property
     def characters(self):
@@ -417,8 +423,11 @@ def _outermost(line, band, lines):
 def _detached(line, band, page, band_lines):
     """The line is apart from the body text: closest to the page edge, or
     separated from the body by a blank of at least a line height."""
-    if _outermost(line, band, band_lines):
-        return True
+    return _outermost(line, band, band_lines) or _blank_before(line, band, page, band_lines)
+
+
+def _blank_before(line, band, page, band_lines):
+    """A blank of at least a line height separates the line from the body text."""
     in_band = {id(i) for other, _ in band_lines for i in other.items}
     body = [i for i in page.items if id(i) not in in_band]
     if band == "top":
@@ -457,6 +466,45 @@ def _same_running_line(a, b, page_gap, page_count):
     return "same" if len(old) + len(new) == 1 or page_count >= 3 else None
 
 
+# A page number « n/m » (« 2/2 », « Page 2 sur 3 ») at either end of a line,
+# and what the OCR may make of it on another page (« 172 », « 1l2 », « 1|2 »).
+_PAGE_OF_END = re.compile(r"(?:^\s*(?:(?:page|p\.|seite|s\.)\s*)?\d{1,4}\s*(?:/|sur|of|de|von)\s*\d{1,4}\s+"
+                          r"|\s+(?:(?:page|p\.|seite|s\.)\s*)?\d{1,4}\s*(?:/|sur|of|de|von)\s*\d{1,4}\s*$)",
+                          re.IGNORECASE)
+_NUMBER_LIKE_END = re.compile(r"(?:^\s*(?:(?:page|p\.|seite|s\.)\s*)?[\dIl|/]{1,9}\s+"
+                              r"|\s+(?:(?:page|p\.|seite|s\.)\s*)?[\dIl|/]{1,9}\s*$)", re.IGNORECASE)
+
+
+def _same_but_page_number(a, b):
+    """Two band lines that are the same running text with a page number
+    « n/m » at the same end, misread on one of the pages (« … 2025 2/2 » /
+    « … 2025 172 », the slash read as a 7): the texts without that end must
+    be the same, numbers included."""
+    for page_of, other in ((a, b), (b, a)):
+        for found in _PAGE_OF_END.finditer(page_of):
+            at_start = found.start() == 0
+            for misread in _NUMBER_LIKE_END.finditer(other):
+                if (misread.start() == 0) != at_start:
+                    continue
+                head = page_of[:found.start()] + page_of[found.end():]
+                other_head = other[:misread.start()] + other[misread.end():]
+                if len(_furniture_key(head)) >= 6 and _same_running_line(head, other_head, 0, 2) == "same":
+                    return True
+    return False
+
+
+def _numbered_edge_line(line, band, index, band_lines, page):
+    """A line apart at the edge of the page whose first or last cell, set
+    apart, is the number of the page (``index`` + 1): a running header or
+    footer even on a single page (« L'Écho de la Vallée – janvier 2027   1 »)."""
+    cells = line.cell_texts()
+    if len(cells) < 2 or len(_furniture_key(line.text)) < 6:
+        return False
+    if not any(_BARE_NUMBER.fullmatch(c.strip()) and int(c) == index + 1 for c in (cells[0], cells[-1])):
+        return False
+    return _outermost(line, band, band_lines) and _blank_before(line, band, page, band_lines)
+
+
 def remove_furniture(pages):
     """Remove running headers and footers from every page (in place).
 
@@ -474,7 +522,11 @@ def remove_furniture(pages):
       at least two pages and on at least half of the pages
       (_same_running_line); a line whose only change is a number that
       follows the pages must also be the closest to the page edge on both
-      pages (a footnote « 1 Ibid. » above the footer stays).
+      pages (a footnote « 1 Ibid. » above the footer stays); a page number
+      « n/m » misread on one page (« 172 » for « 1/2 ») does not prevent
+      the match (_same_but_page_number);
+    - a line apart at the edge of the page whose first or last cell is the
+      number of the page, even on a one-page document (_numbered_edge_line).
 
     A row of figures (« 2024  352  298 ») or a year alone (« 2026 ») is never
     taken for a page number.  Removed lines are kept, as ``(text, kind)``
@@ -517,7 +569,8 @@ def remove_furniture(pages):
                     continue
                 match = _same_running_line(line.text, other.text, q - p, len(pages))
                 if match == "same" or (match == "numbered" and _outermost(line, band, bands[p])
-                                       and _outermost(other, band, other_lines)):
+                                       and _outermost(other, band, other_lines)) or (
+                        _same_but_page_number(line.text, other.text)):
                     found += 1
                     break
         return found >= 2 and found * 2 >= len(pages)
@@ -535,6 +588,8 @@ def remove_furniture(pages):
                     and sum(1 for c in cells if is_page_number(c)) <= 1):
                 kind = "number" if is_page_number(line.text) else "running"
             elif len(pages) >= 2 and len(_furniture_key(line.text)) >= 4 and running(p, line, band):
+                kind = "running"
+            elif _numbered_edge_line(line, band, p, lines, page):
                 kind = "running"
             if kind:
                 doomed.append((line, kind))
@@ -759,6 +814,32 @@ def _ended_on_purpose(line, following, right_edge, margins=None):
     return _first_word_fits(line, following, right_edge)
 
 
+def _sentence_ended(line):
+    return line.text.rstrip()[-1:] in tuple(".!?…:;")
+
+
+def _opens_indented_lines(line, following):
+    """A sentence ends at the end of ``line`` and ``following`` starts further
+    right: a paragraph indented on its first line, or the first item of a
+    list whose « – » the scan lost (« … notre travail. » / « l'attestation
+    du troisième pilier ; »).  Not inside an item that starts with its marker
+    (« 1. Le locataire… 8 h. » / « Il rend… », under the text of the item)."""
+    return _sentence_ended(line) and _indented(following, line) and MARKER.match(line.text) is None
+
+
+def _closes_hanging_item(before, line, following):
+    """``line`` ends a sentence of an item whose lines hang under its text
+    (« c) une solution mixte, » / « … de chauffage. »), and ``following``
+    is back at the margin (« La variante a) présente… »): the item ends.
+    ``before``, the line above ``line``, is the marker line of the item or
+    hangs like ``line``: the first line of a paragraph indented on its first
+    line is not an item."""
+    if before is None or not _sentence_ended(line) or not _indented(line, following):
+        return False
+    return (MARKER.match(before.text) is not None and _indented(line, before)) or (
+        abs(before.x1 - line.x1) <= 1.5 * line.char_width and _indented(before, following))
+
+
 def _local_margins(lines):
     """Left margin near each line: the leftmost start among the
     LOCAL_MARGIN_LINES lines before and after it.  Local, so that a page
@@ -793,6 +874,7 @@ def split_blocks(lines, pitch, left_edge, right_edge, text_left, text_width, med
         return []
     table_rows = _table_runs(lines)
     margins = _local_margins(lines)
+    region_width = max(right_edge - left_edge, 1.0)
     blocks = []
     current, gap_before, start = [lines[0]], True, 0
 
@@ -814,11 +896,15 @@ def split_blocks(lines, pitch, left_edge, right_edge, text_left, text_width, med
         if in_table and was_table:  # rows of the same table, whatever their spacing
             current.append(line)
             continue
-        floating = (previous.x1 - text_left > FLOATING_INDENT * text_width
-                    and line.x1 - text_left > FLOATING_INDENT * text_width
+        # Indented far into its own region (column), not into the page: the
+        # lines of a narrow column on the right are not « floating ».
+        floating = (previous.x1 - left_edge > FLOATING_INDENT * region_width
+                    and line.x1 - left_edge > FLOATING_INDENT * region_width
                     and previous.x2 < right_edge - 2 * line.char_width)
+        before = lines[k - 2] if k >= 2 else None
         if not (gap or in_table or was_table or MARKER.match(line.text) is not None
-                or _ended_on_purpose(previous, line, right_edge, margins[k - 1:k + 1]) or floating):
+                or _ended_on_purpose(previous, line, right_edge, margins[k - 1:k + 1]) or floating
+                or _opens_indented_lines(previous, line) or _closes_hanging_item(before, previous, line)):
             current.append(line)
             continue
         blocks.append(Block(kind_of(start), current, gap_before))
@@ -888,11 +974,31 @@ def hyphen_candidates(blocks):
     return pairs
 
 
+def _known_in_french(known_words, words):
+    """Subset of ``words`` known to the French dictionary alone, or None when
+    ``known_words`` cannot tell (it has no ``french_only`` option)."""
+    try:
+        parameters = inspect.signature(known_words).parameters
+    except (TypeError, ValueError):
+        return None
+    if "french_only" not in parameters or not words:
+        return None if "french_only" not in parameters else set()
+    return known_words(sorted(words), french_only=True)
+
+
 def line_end_verdicts(pairs, known_words):
     """Verdicts of the dictionaries for the words cut at a line end.
 
     ``known_words(words)`` returns the subset of ``words`` that the
-    dictionaries know, or None when the check failed.
+    dictionaries know, or None when the check failed; with a ``french_only``
+    option, it can also tell the words of the French dictionary alone.
+
+    A hyphenated cut (« seule- » / « ment ») is glued when the joined word is
+    French: the dictionaries accept any two words joined by a hyphen
+    (« seule-ment », « forte-ment »), so the hyphenated form proves nothing
+    then.  It keeps its hyphen when only the hyphenated form is known
+    (« porte-parole », « rendez-vous »: « rendezvous » is English), and is
+    glued when only the joined form is known.
     """
     words = set()
     for head, tail, hyphenated in pairs:
@@ -900,11 +1006,15 @@ def line_end_verdicts(pairs, known_words):
     known = known_words(sorted(words)) if words else set()
     if known is None:
         return None
+    french = _known_in_french(known_words, {h + t for h, t, hyphenated in pairs if hyphenated and h + t in known})
+    if french is None:
+        french = known
     verdicts = {}
     for head, tail, hyphenated in pairs:
         joined = head + tail
         if hyphenated:
-            verdict = "compound" if f"{head}-{tail}" in known else "joined" if joined in known else None
+            verdict = ("joined" if joined in french else "compound" if f"{head}-{tail}" in known
+                       else "joined" if joined in known else None)
         else:
             verdict = "joined" if joined in known and head not in known else None
         verdicts[(head, tail, hyphenated)] = verdict
@@ -994,14 +1104,53 @@ def finish_blocks(page, known=None):
 # ---------------------------------------------------------------------------
 
 
+_WORD_TOKEN = re.compile(r"[^\s]+")
+_LETTERS_ONLY = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
+
+
+def drop_garbled_boxes(pages, known_words):
+    """Remove the boxes that are not text (in place): read with a low score
+    (below GARBLED_SCORE), of two words or more, and made of words unknown
+    to the dictionaries (a word with a digit inside, « 5b », is unknown):
+    known words make less than GARBLED_KNOWN_SHARE of their letters; numbers
+    alone do not count.  Such boxes are the text of the back of the sheet
+    seen through the paper, read in mirror (« 29nnoz19q 29b 39vs »), or
+    stains read as letters; a line of real text, even badly read, keeps
+    known words (« La variante b) a retenue lorsde la séance »), and a
+    single word stays (a name read with difficulty).  The removed texts are
+    kept in ``page.garbled``.  Needs the dictionaries."""
+    candidates = []
+    for page in pages:
+        for item in page.items:
+            if item.score >= GARBLED_SCORE:
+                continue
+            tokens = [t.strip(".,;:!?()[]«»\"'’") for t in _WORD_TOKEN.findall(item.text)]
+            words = [t for t in tokens if any(c.isalpha() for c in t)]
+            if len(words) < 2:
+                continue
+            candidates.append((page, item, words))
+    if not candidates:
+        return
+    asked = sorted({w for _, _, words in candidates for w in words if _LETTERS_ONLY.fullmatch(w)})
+    known = set(known_words(asked) or ()) if asked else set()
+    for page, item, words in candidates:  # share of the letters, two-letter words being often known by chance
+        share = sum(len(w) for w in words if w in known) / sum(len(w) for w in words)
+        if share < GARBLED_KNOWN_SHARE:
+            page.items.remove(item)
+            page.garbled.append(item.text)
+
+
 def analyse_document(raw_pages, known_words=None):
     """Pages analysed and laid out.
 
     ``known_words(words)`` returns the subset of ``words`` known to the
     dictionaries (None: no dictionary).  It is called once for the whole
-    document, for the words cut at a line end.
+    document for the boxes that may not be text (drop_garbled_boxes), once
+    for the words cut at a line end.
     """
     pages = [analyse_boxes(raw) for raw in raw_pages]
+    if known_words is not None:
+        drop_garbled_boxes(pages, known_words)
     remove_furniture(pages)
     for page in pages:
         layout_page(page)

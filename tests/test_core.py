@@ -360,6 +360,71 @@ class RepairAccentsTest(unittest.TestCase):
         self.assertEqual(ocr_core.repair_accents(["Au lièu.\n"], None), (["Au lièu.\n"], {}))
 
 
+class SpeckDotTest(unittest.TestCase):
+    """Full stops read on specks between two words (very damaged pages)."""
+
+    WORDS = set("""qui suit pour la saison estivage état des lieux est annoncée doivent être par vache
+        commune vous les le fin de il vient et alpage troupeau monte au mois juin chaque année berger
+        garde bétail selon règlement soit tenu informé dès que possible prix lait fixé""".split())
+
+    def known(self, words):
+        return {w for w in words if w in self.WORDS}
+
+    def test_specks_between_words_are_removed(self):
+        damaged = ("Le troupeau qui.suit monte pour.la saison. d'estivage ; l'état.des lieux est.annoncée et "
+                   "les vaches doivent.être comptées par.vache. La commune.vous informe . le berger . . garde "
+                   "le.bétail selon.le règlement, soit.tenu informé dès.que possible ; le prix.du lait est.fixé "
+                   "chaque.année au.mois de juin pour.les alpage.et le troupeau qui.monte.")
+        expected = ("Le troupeau qui suit monte pour la saison d'estivage ; l'état des lieux est annoncée et "
+                    "les vaches doivent être comptées par vache. La commune vous informe le berger garde "
+                    "le bétail selon le règlement, soit tenu informé dès que possible ; le prix.du lait est fixé "
+                    "chaque année au mois de juin pour les alpage et le troupeau qui monte.")
+        text, count = ocr_core.drop_speck_dots(damaged, self.known)
+        self.assertEqual(text, expected)  # « prix.du »: « du » is not in this small dictionary
+        self.assertEqual(count, 20)
+
+    def test_addresses_abbreviations_and_numbers_stay(self):
+        kept = ["www.vs.ch", "info@commune.ch", "jean.dupont@vs.ch", "p.ex.", "p. ex. la", "c.-à-d. le",
+                "1.5", "3.2.1", "etc. et", "env. la", "cf. le", "resp. la", "art. 5", "al. 2", "ch. de la",
+                "rhodania-fiduciaire.ch", "commune.ch", "rapport.pdf", "install.sh", "M.Dupont", "St-Maurice.",
+                "Il vient. Le", "la fin. Le", "suit.La", "fin...", "la fin.", "1er.", "n° 3.", "le 12.3.2026",
+                "https://www.vs.ch/la.page", "chaque.année.ch"]
+        for token in kept:
+            self.assertEqual(ocr_core.drop_speck_dots(token, self.known), (token, 0), token)
+
+    def test_without_dictionaries_nothing_changes(self):
+        self.assertEqual(ocr_core.drop_speck_dots("qui.suit pour.la", None), ("qui.suit pour.la", 0))
+
+
+class NumberRepairTest(unittest.TestCase):
+    """Digits read as letters (old-style figures of Garamond, Georgia…)."""
+
+    def test_letters_read_for_digits_are_replaced(self):
+        cases = {"2o2s": "2025", "2o25": "2025", "53o": "530", "384I2": "38412", "I402": "1402",
+                 "I448": "1448", "4I": "41", "384l2": "38412", "(2O25)": "(2025)", "2s5": "255",
+                 "38'4I2": "38'412", "CHF 1'4o2.5o.": "CHF 1'402.50.", "le 2o.o3.2o26,": "le 20.03.2026,",
+                 # 1.1.2: zeros of the groups of three, numbers of digits and o only, percentages
+                 "CHF 212 ooo,": "CHF 212 000,", "doté de CHF 75o ooo, qui": "doté de CHF 750 000, qui",
+                 "plus de 2 6oo heures": "plus de 2 600 heures", "CHF 4 85o 000 ;": "CHF 4 850 000 ;",
+                 "la moyenne de 1i % observée": "la moyenne de 11 % observée", "i1%": "11%", "1oo": "100"}
+        for wrong, right in cases.items():
+            self.assertEqual(ocr_core.repair_numbers(wrong)[0], right, wrong)
+        text, fixes = ocr_core.repair_numbers("En 2o2s, 53o dossiers (I402 en 2o24).")
+        self.assertEqual(text, "En 2025, 530 dossiers (1402 en 2024).")
+        self.assertEqual(fixes, [("2o2s", "2025"), ("53o", "530"), ("I402", "1402"), ("2o24", "2024")])
+
+    def test_words_and_codes_with_digits_stay(self):
+        kept = ("1er 2e 3es XIIe 10h30 A4 m2 m³ CO2 H2O 4x4 MP3 B2B 3D 5G 2CV F-35 E10 S1 O2 12l 5l 1990s "
+                "COVID-19 N95 U2 R2D2 4G A320 B737 K2 T1 Li-Ion km2 kWh 100km 50cl 2l 1o IIe XXIe iOS v2 V8 "
+                "C14 U235 SO2 IS0 I2C SiO2 Il p.II II 3e 1re 2nde 21e 6P Pb210 H1N1 Z3 ISO-9001 l'an 2025 "
+                "www.vs.ch 1.5 3.2.1 10'000 1'234.50 1/2 12:30 n°3 sol soi los Is so lo Io i7 i5 ooo Oo").split()
+        self.assertGreaterEqual(len(kept), 50)
+        for token in kept:
+            self.assertEqual(ocr_core.repair_numbers(token), (token, []), token)
+        for phrase in ("page 1 sol 2", "les 12 lois", "à 2 o'clock", "de i2 logements", "1 Ils", "5 so", "1 oo"):
+            self.assertEqual(ocr_core.repair_numbers(phrase), (phrase, []), phrase)
+
+
 class MiscTest(unittest.TestCase):
     def test_schema_matches_limits(self):
         items = ocr_core.CORRECTIONS_SCHEMA["properties"]["corrections"]

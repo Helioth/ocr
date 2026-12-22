@@ -62,8 +62,13 @@ def convert(job, first):
         if os.environ.get("FAKE_WORKDIR"):
             os.makedirs(os.environ["FAKE_WORKDIR"])
             emit("workdir", path=os.environ["FAKE_WORKDIR"])
-        sys.stderr.write("Traceback (most recent call last):\nRuntimeError: boum\n")
+        # the engine prints its loading messages on stderr too, in colour
+        sys.stderr.write("\x1b[32mCreating model: ('PP-LCNet_x1_0_doc_ori', None)\x1b[0m\n"
+                         "No ccache found. Please be aware that recompiling all source files may be required.\n"
+                         "Traceback (most recent call last):\nRuntimeError: boum\n")
         sys.stderr.flush()
+        if os.environ.get("FAKE_KILLED"):
+            os.kill(os.getpid(), signal.SIGKILL)
         return 3
     if mode == "error":
         emit("log", level="warning", message="Page 2 : attention")

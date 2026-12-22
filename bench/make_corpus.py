@@ -10,7 +10,12 @@ header « n/m ») and the level « tourne » (document A scanned sideways, 90° 
 270°, with a 4° skew); OCR 1.1.1 added documents K (ragged right text, narrow
 side column, photocopy), L (typewriter font, hanging numbered list) and M
 (footnotes, a year alone at the top, figures at the bottom of a page), at the
-levels propre, moyen and fort.  The PDFs of A, B, C at the four original levels are
+levels propre, moyen and fort.  OCR 1.1.2 added documents N (annual report in EB
+Garamond: old-style figures, automatic hyphenation of justified text, a list
+whose lines hang under its labels) and O (newsletter: narrow ragged column on
+the right, a list whose dashes the scan loses), and the levels « extreme »
+(150 DPI, faded ink, 1 500 specks, JPEG 30) and « transparence » (show-through
+of the back side, JPEG 40).  The PDFs of A, B, C at the four original levels are
 made of page images byte-identical to the audit's
 (only the PDF dates differ).
 
@@ -53,6 +58,8 @@ FONTS = {
     "lato": ("/usr/share/fonts/truetype/lato/Lato-Regular.ttf", "/usr/share/fonts/truetype/lato/Lato-Bold.ttf"),
     "nimbus_mono": ("/usr/share/fonts/opentype/urw-base35/NimbusMonoPS-Regular.otf",
                     "/usr/share/fonts/opentype/urw-base35/NimbusMonoPS-Bold.otf"),
+    "garamond": ("/usr/share/fonts/truetype/ebgaramond/EBGaramond12-Regular.ttf",
+                 "/usr/share/fonts/truetype/ebgaramond/EBGaramond12-Bold.ttf"),
     "bookman": ("/usr/share/fonts/opentype/urw-base35/URWBookman-Light.otf",
                 "/usr/share/fonts/opentype/urw-base35/URWBookman-Demi.otf"),
 }
@@ -93,8 +100,50 @@ def measure(font, text):
     return font.getlength(text.replace(NBSP, " "))
 
 
+_PATTERNS = None
+
+
+def liang_points(word, left=2, right=3):
+    """Hyphenation points of ``word`` (Liang patterns of hyph_fr_CH.dic):
+    indices where it may be cut, at least ``left`` letters from its start and
+    ``right`` from its end.  Words with digits, capitals inside or a hyphen
+    are not cut."""
+    global _PATTERNS
+    if _PATTERNS is None:
+        _PATTERNS = {}
+        lines = Path("/usr/share/hyphen/hyph_fr_CH.dic").read_text(encoding="utf-8").splitlines()
+        for line in lines[lines.index("NEXTLEVEL") + 1:] if "NEXTLEVEL" in lines else lines[1:]:
+            line = line.strip()
+            if not line or line.startswith("%") or "-" in line or line.isupper():
+                continue
+            letters = "".join(c for c in line if not c.isdigit())
+            values, pending = [], 0
+            for c in line:
+                if c.isdigit():
+                    pending = int(c)
+                else:
+                    values.append(pending)
+                    pending = 0
+            values.append(pending)
+            _PATTERNS[letters] = values
+    core = word.rstrip(".,;:!?)»")
+    if len(core) < left + right or not core.isalpha() or any(c.isupper() for c in core[1:]):
+        return []
+    work = "." + core.lower() + "."
+    points = [0] * (len(work) + 1)
+    for i in range(len(work)):
+        for j in range(i + 1, len(work) + 1):
+            values = _PATTERNS.get(work[i:j])
+            if values:
+                for k, v in enumerate(values):
+                    points[i + k] = max(points[i + k], v)
+    return [k for k in range(left, len(core) - right + 1) if points[k + 1] % 2]
+
+
 def wrap(text, font, width, hyphenate):
-    """Greedy line breaking; returns list of (words, hyphen_added)."""
+    """Greedy line breaking; returns list of (words, hyphen_added).  With
+    ``hyphenate`` == "auto", words are cut at their Liang points; otherwise
+    at the « = » marks of the text and at their own hyphens."""
     words = french_nbsp(text).split(" ")
     space = measure(font, " ")
     lines, current, current_w = [], [], 0.0
@@ -112,6 +161,8 @@ def wrap(text, font, width, hyphenate):
         split_done = False
         if hyphenate and current is not None:
             points = [i for i, c in enumerate(word) if c == "="]
+            if hyphenate == "auto" and not points:
+                points = liang_points(word)
             points += [i + 1 for i, c in enumerate(word) if c == "-" and 0 < i < len(word) - 1]
             for p in sorted(set(points), reverse=True):
                 head = word[:p].replace("=", "")
@@ -198,7 +249,7 @@ class Layout:
         line_h = self.line_h * scale
         x = MARGIN_L + indent
         width = self.width - indent
-        lines = wrap(text, font, width, self.doc["hyphenate"] and weight == "r")
+        lines = wrap(text, font, width, self.doc["hyphenate"] if weight == "r" else False)
         if self.y > MARGIN_T:
             self.y += before
         self.ensure(line_h * min(2, len(lines)))
@@ -308,21 +359,27 @@ class Layout:
             self.page.units.append(item[6])
         self.y = bottom + px(6)
 
-    def side(self, side_blocks, main_blocks, frac):
-        """A narrow column (frac of the text width) on the left, the main column on the right."""
+    def side(self, side_blocks, main_blocks, frac, where="left"):
+        """A narrow column (frac of the text width) on the left (or on the right),
+        beside the main column; the narrow column is always ragged right.  The
+        truth reads the left column first."""
         gutter = 70
         side_w = self.width * frac
         top = self.y
         bottom = top
-        for blocks, x, width in ((side_blocks, MARGIN_L, side_w),
-                                 (main_blocks, MARGIN_L + side_w + gutter, self.width - side_w - gutter)):
+        side = (side_blocks, MARGIN_L, side_w, True)
+        main = (main_blocks, MARGIN_L + side_w + gutter, self.width - side_w - gutter, False)
+        if where == "right":
+            main = (main_blocks, MARGIN_L, self.width - side_w - gutter, False)
+            side = (side_blocks, MARGIN_L + self.width - side_w, side_w, True)
+        for blocks, x, width, narrow in ((side, main) if where == "left" else (main, side)):
             y = top
             for kind, text in blocks:
                 font = self.fonts.get("b" if kind == "h2" else "r", 1.0)
                 lines = wrap(text, font, width, False)
                 for k, words in enumerate(lines):
                     draw_line(self.page.draw, words, font, x, y, width,
-                              self.justify and kind == "p" and k < len(lines) - 1)
+                              self.justify and not narrow and kind == "p" and k < len(lines) - 1)
                     y += self.line_h
                 y += px(3) if kind == "h2" else px(self.doc["after_pt"])
                 self.page.units.append(reference_text(text))
@@ -365,7 +422,7 @@ class Layout:
                                 after=list_after if nxt == "hang" else after,
                                 label=block[1], label_indent=0)
             elif kind == "side":
-                self.side(block[1], block[2], block[3])
+                self.side(*block[1:])
             elif kind == "note":
                 self.page.notes.append(block[1])
             elif kind == "vspace":
@@ -441,10 +498,18 @@ LEVELS = {
     # pages fed sideways into the scanner (OCR 1.1.0): « moyen » quality, 4° skew, 90° / 270°
     "tourne": dict(dpi=200, skew=4.0, blur=0.8, bg=226, contrast=0.78, gradient=0.22, noise=8.0,
                    sp=0.0015, bleed=0.12, jpeg=45, binarize=None, rotate_pages={1: 90, 2: 270}),
+    # OCR 1.1.2: worse than « fort » (faded ink, specks of a few pixels), and a
+    # show-through of the back side through thin paper, JPEG 40
+    "extreme": dict(dpi=150, skew=1.5, blur=1.2, bg=222, contrast=0.52, gradient=0.30, noise=14.0,
+                    sp=0.004, bleed=0.15, jpeg=30, binarize=None, spots=1500),
+    "transparence": dict(dpi=200, skew=1.0, blur=0.8, bg=232, contrast=0.80, gradient=0.20, noise=6.0,
+                         sp=0.0, bleed=0.25, jpeg=40, binarize=None),
 }
 # Levels produced for some documents only (the documents of OCR 1.1.1 have no « léger » level).
 LEVEL_DOCS = {"tourne": {"A_directive"},
-              "leger": {"A_directive", "B_proces_verbal", "C_note_interne", "D_lettre"}}
+              "leger": {"A_directive", "B_proces_verbal", "C_note_interne", "D_lettre"},
+              "extreme": {"A_directive", "D_lettre", "L_reglement", "N_rapport", "O_journal"},
+              "transparence": {"C_note_interne", "M_rapport", "N_rapport"}}
 # Per-document overrides at the strong level: B and K are binarised photocopies,
 # C has its second page scanned upside down.
 OVERRIDES = {
@@ -472,6 +537,13 @@ def degrade(gray, other, params, rng):
         r = np.sqrt(((xx - w * 0.8) / w) ** 2 + ((yy - h * 0.15) / h) ** 2)
         field = 1.0 - params["gradient"] * (0.6 * gx + 0.4 * np.clip(r, 0, 1))
         img = img * field
+    # specks of dust or toner, a few pixels wide
+    if params.get("spots"):
+        for _ in range(params["spots"]):
+            cy, cx = int(rng.integers(0, h)), int(rng.integers(0, w))
+            r = int(rng.integers(1, 4))
+            img[max(0, cy - r):cy + r, max(0, cx - r):cx + r] = np.minimum(
+                img[max(0, cy - r):cy + r, max(0, cx - r):cx + r], 40.0)
     # skew (scanner)
     angle = params["skew"] * (1 if rng.random() < 0.5 else -1)
     m = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)

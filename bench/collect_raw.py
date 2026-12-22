@@ -51,11 +51,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True)
     parser.add_argument("--variant", default="v111", choices=sorted(VARIANTS))
-    parser.add_argument("--levels", default="propre,leger,moyen,fort,tourne")
-    parser.add_argument("--docs", default="A,B,C,D,K,L,M")
+    parser.add_argument("--levels", default="propre,leger,moyen,fort,tourne,extreme,transparence")
+    parser.add_argument("--docs", default="A,B,C,D,K,L,M,N,O")
     parser.add_argument("--corpus", default=str(BENCH / "corpus"))
     parser.add_argument("--threads", type=int, default=int(os.environ.get("BENCH_THREADS", "4")))
     parser.add_argument("--skip-existing", action="store_true")
+    parser.add_argument("--median", default="auto", choices=("auto", "always", "never"),
+                        help="3 × 3 median filter: as the tool decides (auto), on every page, or never")
     args = parser.parse_args()
     pdfs = [p for p in sorted((Path(args.corpus) / "pdf").glob("*.pdf"))
             if p.stem.split("_")[0] in args.docs.split(",") and p.stem.rsplit("_", 1)[1] in args.levels.split(",")]
@@ -66,7 +68,8 @@ def main():
     ocr = PaddleOCR(**params)
     print(f"PaddleOCR {params}", flush=True)
     for pdf in pdfs:
-        target = Path(args.out) / args.variant / pdf.stem
+        name = args.variant if args.median == "auto" else f"{args.variant}-median-{args.median}"
+        target = Path(args.out) / name / pdf.stem
         if args.skip_existing and (target / "done").is_file():
             continue
         target.mkdir(parents=True, exist_ok=True)
@@ -74,13 +77,19 @@ def main():
             subprocess.run(["pdftoppm", "-r", "300", str(pdf), f"{folder}/page"], check=True)
             for n, png in enumerate(sorted(Path(folder).glob("page-*.ppm")), 1):
                 started = time.monotonic()
+                grain, specks = ocr_pipeline.page_noise(png)
+                filtered = args.median == "always" or (args.median == "auto" and ocr_pipeline.noisy_page(grain, specks))
+                if filtered:
+                    png = ocr_pipeline.median_filtered(png)
                 if args.variant in CHECKED:
                     data = ocr_pipeline.read_page(ocr.predict, png)
                 else:
                     data = ocr_pipeline.raw_result(ocr.predict(str(png))[0])
                 data["seconds"] = round(time.monotonic() - started, 2)
+                data["median"] = filtered
+                data["noise"] = {"grain": round(grain, 2), "specks": round(specks, 1)}
                 (target / f"page-{n}.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-                print(f"{pdf.stem} p{n}: {data['seconds']:.1f} s, {len(data['texts'])} lines, angle {data['angle']}"
+                print(f"{pdf.stem} p{n}: {data['seconds']:.1f} s, {len(data['texts'])} lines, angle {data['angle']}{', median' if filtered else ''}"
                       f"{', turn of %s° rejected' % data['rejected_angle'] if data.get('rejected_angle') else ''}",
                       flush=True)
         (target / "done").write_text("")

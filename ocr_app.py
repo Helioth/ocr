@@ -60,10 +60,12 @@ WORK_ROOT = CACHE_DIR / "work"
 LLM_TOOLTIP = (
     "Un modèle Ollama local peut relire les mots que les dictionnaires ne connaissent pas "
     "et corriger les erreurs de lecture manifestes (jamais les nombres).\n"
-    "Mesure sur le banc de pages numérisées : le texte de PaddleOCR seul a 0,01 à 0,8 % de caractères "
-    "faux ; une correction parfaite des mots inconnus ne gagnerait au mieux que 0,1 point sur les pages "
-    "les plus abîmées. D'où le choix par défaut « Aucun ».\n"
-    "Durée indicative : environ une minute de plus par page avec gemma3:4b sur un processeur ordinaire.")
+    "Mesure sur le banc de pages numérisées : le texte de PaddleOCR seul a moins de 0,1 % de caractères "
+    "faux sur une page propre ou moyenne, moins de 1 % sur une page très abîmée ; avec gemma3:4b, "
+    "les pages très abîmées passent de 0,71 à 0,67 % (aucune correction nuisible), les autres ne "
+    "changent pas. D'où le choix par défaut « Aucun ».\n"
+    "Durée indicative : 20 à 35 s de plus par page envoyée au modèle, avec gemma3:4b sur un processeur "
+    "ordinaire.")
 
 # Rows of the document list.
 COL_PATH, COL_NAME, COL_STATE, COL_STATUS, COL_OUTPUT, COL_TOOLTIP = range(6)
@@ -155,6 +157,41 @@ def model_entries(details):
             rows.append((SEPARATOR_ID, ""))
             rows.extend(group)
     return rows
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+_ERROR_LINE = re.compile(r"Error|Exception|Traceback|Killed|Erreur|Segmentation|core dumped|abort", re.IGNORECASE)
+_SIGNALS = {
+    signal.SIGKILL: "arrêté de force par le système, souvent faute de mémoire",
+    signal.SIGSEGV: "plantage du moteur de reconnaissance (erreur de segmentation)",
+    signal.SIGABRT: "plantage du moteur de reconnaissance (abandon)",
+    signal.SIGTERM: "arrêté par un autre programme",
+    signal.SIGBUS: "plantage du moteur de reconnaissance (erreur de bus)",
+}
+
+
+def crash_message(code, stderr_lines, log_path):
+    """Journal message for a pipeline process that stopped by itself.
+
+    The process signal is said in words; of its last error output, only the
+    lines that report an error are shown, without terminal colour codes
+    (the engine prints its loading messages there too); the technical log
+    keeps everything."""
+    if code is not None and code < 0:
+        try:
+            name = signal.Signals(-code).name
+        except ValueError:
+            name = f"signal {-code}"
+        reason = _SIGNALS.get(-code, f"arrêté par le signal {name}")
+        reason = f"{reason} ({name})"
+    else:
+        reason = f"code de sortie {code}"
+    message = f"Le traitement s'est arrêté de façon inattendue : {reason}."
+    errors = [_ANSI.sub("", line).strip() for line in stderr_lines]
+    errors = [line for line in errors if line and _ERROR_LINE.search(line)]
+    if errors:
+        message += "\n" + "\n".join(errors[-3:])
+    return message + f"\nDétails dans le journal technique : {log_path}"
 
 
 def path_from_uri(uri):
@@ -1044,10 +1081,7 @@ class OcrWindow(Gtk.Window):
         else:
             message = state["error"]
             if not message:
-                details = "\n".join(state["stderr"])
-                message = f"Le traitement s'est arrêté de façon inattendue (code {code})."
-                if details:
-                    message += "\n" + details
+                message = crash_message(code, list(state["stderr"]), RUN_LOG)
             self._set_state(path, FAILED)
             batch["failed"].append((path, message))
             self.log(message, "error")

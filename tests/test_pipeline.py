@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT))
 
 import ocr_core  # noqa: E402
-from fakes import FakeOllama, fake_env, make_fake_tools  # noqa: E402
+from fakes import FakeOllama, fake_env, make_fake_tools, synthetic_scan  # noqa: E402
 
 PIPELINE = ROOT / "ocr_pipeline.py"
 PAGES = [
@@ -152,6 +152,50 @@ class PipelineTest(unittest.TestCase):
                                  "Chiffres clés\nLe tableau ci-dessous compare les dossiers.\n")
                 messages = [e.get("message", "") for e in events]
                 self.assertTrue(any(note in m for m in messages), messages)
+
+    def test_page_rightly_turned_is_read_once(self):
+        # A turned reading of many characters read with confidence is right:
+        # the page is not read a second time (a document scanned sideways
+        # would cost twice the time).  A short turned reading is checked.
+        log = self.folder / "predict.log"
+        long_page = [["Procès-verbal de la séance du comité de direction du 12 mars 2026",
+                      "Le comité approuve les comptes de l'exercice et le budget de l'année suivante."]]
+        for pages, calls in ((long_page, 1), ([["Chiffres clés", "Le tableau compare les dossiers."]], 2)):
+            with self.subTest(calls=calls):
+                log.unlink(missing_ok=True)
+                code, events, err = self.run_pipeline("--no-llm", "--overwrite", pages=pages,
+                                                      FAKE_ORIENTATION="right", FAKE_PREDICT_LOG=log)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(len(log.read_text().splitlines()), calls)
+                self.assertTrue(any("page tournée de 180° redressée" in e.get("message", "") for e in events))
+
+    def test_very_noisy_page_is_cleaned_before_the_reading(self):
+        # A badly damaged scan (150 DPI, grain, specks, JPEG 30) goes through a
+        # 3 × 3 median filter before PaddleOCR, and the journal says so; an
+        # ordinary scan is read as it is.
+        log = self.folder / "predict.log"
+        for name, scan, cleaned in (("noisy", dict(dpi=150, fade=0.48, noise=14, quality=30, specks=0.004), True),
+                                    ("ordinary", dict(fade=0.1, noise=4, quality=80), False)):
+            with self.subTest(name):
+                image = self.folder / f"{name}.png"
+                synthetic_scan(**scan).save(image)
+                log.unlink(missing_ok=True)
+                code, events, err = self.run_pipeline("--no-llm", "--overwrite", pages=[["Le texte de la page."]],
+                                                      FAKE_PDFTOPPM_IMAGE=image, FAKE_PREDICT_LOG=log)
+                self.assertEqual(code, 0, err)
+                messages = [e.get("message", "") for e in events if e["type"] == "log"]
+                notes = [m for m in messages if "filtre médian" in m]
+                read = log.read_text().split()[0]
+                if cleaned:
+                    self.assertEqual(len(notes), 1, messages)
+                    self.assertRegex(notes[0], r"^Page 1/1 lue en .* ; image très bruitée \(grain \d+,\d, "
+                                               r"\d+,\d points isolés pour 10 000 pixels\), nettoyée au préalable "
+                                               r"par un filtre médian 3 × 3\.$")
+                    self.assertTrue(read.endswith("-median.ppm"), read)
+                else:
+                    self.assertEqual(notes, [])
+                    self.assertFalse(read.endswith("-median.ppm"), read)
+                self.assertEqual(self.workdirs(), [])
 
     def test_numbered_list_with_a_gap(self):
         # « 3. » missing: its place is read again; here the fake page image
@@ -551,8 +595,9 @@ class PipelineTest(unittest.TestCase):
         self.assertNotIn("COPIE CONFORME", text)
         self.assertEqual(events[-1]["text_layer_pages"], 0)
         warnings = [e["message"] for e in events if e.get("level") == "warning"]
-        self.assertTrue(any("Pages 1, 2 : image numérisée qui contient aussi du texte" in w for w in warnings),
-                        warnings)
+        for n in (1, 2):
+            self.assertTrue(any(w.startswith(f"Page {n} : image pleine page dont le texte intégré diffère de la "
+                                             "lecture de l'OCR") for w in warnings), warnings)
         # Page by page: a digital page keeps its exact text, the scanned one is read.
         layer = ["Rapport annuel 2025\nLe texte exact de la première page.", "COPIE CONFORME"]
         code, events, err = self.run_pipeline("--overwrite", FAKE_TEXT_LAYER=json.dumps(layer),
@@ -571,6 +616,37 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("COPIE CONFORME", self.output.read_text(encoding="utf-8"))
         self.assertTrue(any("seul le texte intégré est repris" in e["message"]
                             for e in events if e.get("level") == "warning"))
+
+    def test_digital_page_on_a_background_image_keeps_its_text(self):
+        # A letter drawn on a full-page letterhead image: its text layer agrees
+        # with the OCR reading of the page, and is kept (exact).  A stamp on a
+        # scan does not agree: the reading is kept.
+        layer = ["COPIE CONFORME - 12.03.2026", "Suite du texte avec intclligence."]
+        code, events, err = self.run_pipeline(FAKE_TEXT_LAYER=json.dumps(layer), FAKE_SCANNED_PAGES="[1, 2]")
+        self.assertEqual(code, 0, err)
+        messages = [e["message"] for e in events if e["type"] == "log"]
+        self.assertIn("Page 2 : texte intégré repris tel quel : il concorde à 100 % avec la lecture de l'OCR "
+                      "(page numérique posée sur une image de fond).", messages)
+        warnings = [m for e in events if e.get("level") == "warning" for m in [e["message"]]]
+        self.assertTrue(any(w.startswith("Page 1 : image pleine page dont le texte intégré diffère") for w in warnings))
+        self.assertFalse(any(w.startswith("Page 2 :") for w in warnings), warnings)
+        self.assertEqual(events[-1]["text_layer_pages"], 1)
+        text = self.output.read_text(encoding="utf-8")
+        self.assertIn("Les règles de l'lA s'appliquent", text)
+        self.assertNotIn("COPIE CONFORME", text)
+
+    def test_output_folder_that_does_not_exist(self):
+        # --output-dir names a folder to fill: it is created.  --output into a
+        # missing folder says so, instead of « lecture seule ? ».
+        target = self.folder / "nouveau" / "sous-dossier"
+        code, events, err = self.run_pipeline("--no-llm", "--output-dir", str(target))
+        self.assertEqual(code, 0, err)
+        self.assertIn("Directive", (target / "Mon document.txt").read_text(encoding="utf-8"))
+        missing = self.folder / "absent" / "texte.txt"
+        code, events, err = self.run_pipeline("--no-llm", "--output", str(missing))
+        self.assertEqual(code, 1)
+        self.assertIn(f"Le dossier {missing.parent} n'existe pas", events[-1]["message"])
+        self.assertNotIn("lecture seule", events[-1]["message"])
 
     def test_short_digital_page_uses_its_text_layer(self):
         # A digital page with little text (no full-page image) is not a scan:
@@ -613,6 +689,21 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual((self.folder / "Scan.txt").read_text(encoding="utf-8"), "Texte de l'image scannée.\n")
         self.assertIn("Image JPEG : Scan.jpg — 1 page", out)
+
+    def test_noisy_image_is_cleaned_at_its_own_resolution(self):
+        # The page copy of an image file has lost its resolution: it is read
+        # from the file.  A damaged scan at 150 DPI is brought to 300 DPI and
+        # filtered, not taken for a 75 DPI page (its size on an A4 page).
+        image = self.folder / "Scan.png"
+        synthetic_scan(native=True, dpi=150, fade=0.48, noise=14, quality=30, specks=0.004).save(image, dpi=(150, 150))
+        log = self.folder / "predict.log"
+        code, out, err = self.run_files(str(image), "--json", pages=[["Texte de l'image scannée."]],
+                                        FAKE_PREDICT_LOG=log)
+        self.assertEqual(code, 0, err)
+        read, _classifier, size = log.read_text().split()
+        self.assertRegex(read, r"page-0001-median\.p[gp]m$")  # grey: PGM
+        self.assertEqual(size, "1240x1754")
+        self.assertIn("filtre médian 3 × 3", out)
 
     def test_sixteen_bit_image_is_scaled_not_clipped(self):
         # 16-bit grey scan: paper 65535, ink 6000.  Clipped to 8 bits, every
@@ -705,6 +796,79 @@ class LostListNumberTest(unittest.TestCase):
             found, _calls, _result = self.recover(raw, answer)
             self.assertEqual(found, [], answer)
             self.assertNotIn("recovered", raw)
+
+
+class NoiseTest(unittest.TestCase):
+    """Measure of the noise of a page image, which decides the median filter."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name)
+
+    def measure(self, image, dpi=300):
+        import ocr_pipeline
+        path = self.folder / "page.png"
+        image.save(path)
+        grain, specks = ocr_pipeline.page_noise(path, dpi)
+        return grain, specks, ocr_pipeline.noisy_page(grain, specks)
+
+    def test_pages_filtered_or_not(self):
+        import ocr_pipeline
+        for name, scan, noisy in (
+                ("clean", {}, False),
+                ("light scan", dict(fade=0.1, noise=4, quality=80), False),
+                ("show-through, JPEG 40", dict(dpi=200, fade=0.2, noise=6, quality=40, bleed=0.25), False),
+                ("black and white, clean", dict(fade=0.1, noise=6, binary=True), False),
+                ("badly damaged, 150 DPI", dict(dpi=150, fade=0.48, noise=14, quality=30, specks=0.004), True),
+                ("photocopy with specks", dict(fade=0.1, noise=6, binary=True, specks=0.004), True)):
+            with self.subTest(name):
+                grain, specks, decided = self.measure(synthetic_scan(**scan))
+                self.assertEqual(decided, noisy, (grain, specks))
+        grain, specks, _ = self.measure(synthetic_scan(fade=0.1, noise=6, binary=True, specks=0.004))
+        self.assertGreaterEqual(specks, ocr_pipeline.SPECKLED_PAGE)  # the specks decide, not the grain alone
+        grain, specks, _ = self.measure(synthetic_scan(dpi=150, fade=0.48, noise=14, quality=30))
+        self.assertGreaterEqual(grain, ocr_pipeline.NOISY_PAGE)  # the grain decides, without specks
+
+    def test_image_at_its_own_resolution(self):
+        # The image file of a 150 DPI scan is measured as pdftoppm renders it at 300 DPI.
+        scan = dict(dpi=150, fade=0.35, noise=12, quality=30)
+        rendered = self.measure(synthetic_scan(**scan))
+        native = self.measure(synthetic_scan(native=True, **scan), dpi=150)
+        self.assertAlmostEqual(native[0], rendered[0], delta=0.1 * rendered[0])
+        self.assertEqual(native[2], rendered[2])
+
+    def test_resolution_of_an_image_file(self):
+        import ocr_pipeline
+        from PIL import Image
+        page = Image.new("L", (1240, 1754), 255)
+        page.save(self.folder / "stated.png", dpi=(150, 150))
+        self.assertAlmostEqual(ocr_pipeline.image_dpi(self.folder / "stated.png"), 150, delta=0.5)
+        page.save(self.folder / "unstated.png")  # an A4 page of this size: 150 DPI
+        self.assertAlmostEqual(ocr_pipeline.image_dpi(self.folder / "unstated.png"), 150, delta=0.5)
+        Image.new("L", (2480, 3508), 255).save(self.folder / "two.tif", save_all=True, dpi=(200, 200),
+                                                append_images=[Image.new("L", (1240, 1754), 255)])
+        self.assertAlmostEqual(ocr_pipeline.image_dpi(self.folder / "two.tif", 2), 200, delta=0.5)
+        self.assertAlmostEqual(ocr_pipeline.image_dpi(self.folder / "two.tif", 5), 200, delta=0.5)  # no such frame
+        Image.new("L", (2480, 3508), 255).save(self.folder / "plain.tif", save_all=True,
+                                                append_images=[Image.new("L", (1240, 1754), 255)])
+        self.assertAlmostEqual(ocr_pipeline.image_dpi(self.folder / "plain.tif", 2), 150, delta=0.5)
+
+    def test_median_filter(self):
+        import ocr_pipeline
+        from PIL import Image
+        path = self.folder / "page-0001.ppm"
+        synthetic_scan(fade=0.1, noise=6, binary=True, specks=0.004).convert("RGB").save(path)
+        cleaned = ocr_pipeline.median_filtered(path)
+        self.assertEqual(cleaned.name, "page-0001-median.ppm")
+        with Image.open(cleaned) as image:
+            self.assertEqual(image.size, (1240, 1754))
+        _grain, specks = ocr_pipeline.page_noise(cleaned)
+        self.assertLess(specks, 1.0)
+        # An image below 250 DPI is brought to 300 DPI first.
+        synthetic_scan(dpi=150, native=True).save(path)
+        with Image.open(ocr_pipeline.median_filtered(path, dpi=150)) as image:
+            self.assertEqual(image.size, (1240, 1754))
 
 
 if __name__ == "__main__":

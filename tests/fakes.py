@@ -1,4 +1,5 @@
-"""Test doubles: a fake Ollama server, fake command-line tools, fake PaddleOCR."""
+"""Test doubles: a fake Ollama server, fake command-line tools, fake PaddleOCR,
+synthetic scanned pages."""
 
 import json
 import os
@@ -111,7 +112,9 @@ def make_fake_tools(folder, python):
     Behaviour is driven by environment variables:
     FAKE_PAGES (page count, default 2), FAKE_PDFTOPPM_SLEEP (seconds),
     FAKE_PDFTOPPM_FAIL (pdftoppm exits with an error: "1" for every page,
-    "2" (or more) for that page only),
+    "2" (or more) for that page only), FAKE_PDFTOPPM_IMAGE (image file
+    that pdftoppm gives as every rendered page; by default a stub that is
+    not an image),
     FAKE_PASSWORD (the PDF needs this opening password),
     FAKE_OWNER_ONLY=1 (the PDF has an owner password only: it opens without
     password, and like poppler, refuses any user password given),
@@ -125,7 +128,9 @@ def make_fake_tools(folder, python):
     page has no text), FAKE_PADDLE_SLEEP (seconds per page in PaddleOCR),
     FAKE_PADDLE_ARGS (file where the PaddleOCR settings are written),
     FAKE_ORIENTATION (« wrong » or « right »: the page orientation classifier
-    turns the pages by 180°, wrongly or rightly).
+    turns the pages by 180°, wrongly or rightly), FAKE_PREDICT_LOG (file where
+    each call of PaddleOCR's predict adds a line: image, orientation
+    classifier, image size).
     The fake PaddleOCR lays the lines out on an A4 page at 300 DPI: one line
     every 90 px from the top, 20 px per character, except page numbers and
     classification references (« C2-Standard-C2-02 »), put in the footer.
@@ -213,7 +218,11 @@ page = args[args.index('-f') + 1]
 if os.environ.get('FAKE_PDFTOPPM_FAIL') in ('1', page):
     sys.stderr.write('Syntax Error: fake failure\\n')
     sys.exit(99)
-open(args[-1] + ('.png' if '-png' in args else '.ppm'), 'w').write('page ' + page)
+target = args[-1] + ('.png' if '-png' in args else '.ppm')
+if os.environ.get('FAKE_PDFTOPPM_IMAGE'):
+    shutil.copyfile(os.environ['FAKE_PDFTOPPM_IMAGE'], target)
+else:
+    open(target, 'w').write('page ' + page)
 """)
     (module_dir / "paddleocr" / "__init__.py").write_text("""
 import json, os, re, signal, threading, time
@@ -238,6 +247,15 @@ class PaddleOCR:
         if threading.get_ident() != self.thread:
             raise RuntimeError('std::exception')  # oneDNN predictor used from another thread
         time.sleep(float(os.environ.get('FAKE_PADDLE_SLEEP', '0')))
+        if os.environ.get('FAKE_PREDICT_LOG'):
+            try:  # size of the image read, when it is one
+                from PIL import Image
+                with Image.open(path) as image:
+                    size = '%dx%d' % image.size
+            except Exception:
+                size = '-'
+            with open(os.environ['FAKE_PREDICT_LOG'], 'a') as handle:
+                handle.write(f"{path} {use_doc_orientation_classify} {size}\\n")
         page = int(re.search(r'page-(\\d+)', path).group(1))
         lines = self.texts[page - 1] if page <= len(self.texts) else []
         # FAKE_ORIENTATION: the classifier turns the page by 180°, wrongly
@@ -268,3 +286,47 @@ def fake_env(bin_dir, module_dir, cache_dir, ollama_url=None, **extra):
     env["OLLAMA_HOST"] = ollama_url or "http://127.0.0.1:9"
     env.update({key: str(value) for key, value in extra.items()})
     return env
+
+
+def synthetic_scan(dpi=300, fade=0.0, noise=0.0, quality=None, specks=0.0, binary=False, bleed=0.0, seed=1,
+                   native=False):
+    """Half an A4 page of text-like strokes (1240 × 1754 pixels at 300 DPI),
+    scanned: ink faded by ``fade``, show-through of the back of the sheet
+    (``bleed``), slight optical blur, sampled at ``dpi``, sensor noise of
+    standard deviation ``noise``, black and white (``binary``), black
+    specks on a share ``specks`` of the scan pixels, JPEG ``quality``, then
+    brought back to 300 DPI (bilinear, as pdftoppm renders a scan), unless
+    ``native`` (the image file of the scan).  Returns a Pillow image (mode L)."""
+    import io
+    import numpy
+    from PIL import Image, ImageFilter
+    rng = numpy.random.default_rng(seed)
+    page = numpy.full((1754, 1240), 255.0)
+    for y in range(150, 1600, 60):
+        x = 150
+        while x < 1050:
+            word = int(rng.integers(40, 160))
+            for c in range(x, min(x + word, 1090), 22):  # letters: two bars and a stem
+                page[y:y + 30, c + 3:c + 7] = 0
+                page[y:y + 4, c:c + 16] = 0
+                page[y + 26:y + 30, c:c + 16] = 0
+            x += word + 25
+    if bleed:
+        back = numpy.asarray(Image.fromarray(page[:, ::-1].astype(numpy.uint8)).filter(ImageFilter.GaussianBlur(3)),
+                             dtype=float)
+        page = numpy.minimum(page, 255 - bleed * (255 - back))
+    paper = 215.0
+    page = paper - (255 - page) * (1 - fade) * paper / 255
+    small = Image.fromarray(page.astype(numpy.uint8)).filter(ImageFilter.GaussianBlur(1.0)).resize(
+        (round(1240 * dpi / 300), round(1754 * dpi / 300)), Image.BOX)
+    scan = numpy.asarray(small, dtype=float) + rng.normal(0, noise, (small.height, small.width))
+    if binary:
+        scan = numpy.where(scan < 0.7 * paper, 0.0, 255.0)
+    if specks:
+        scan[rng.random(scan.shape) < specks] = 0
+    image = Image.fromarray(numpy.clip(scan, 0, 255).astype(numpy.uint8))
+    if quality:
+        buffer = io.BytesIO()
+        image.save(buffer, "JPEG", quality=quality)
+        image = Image.open(buffer)
+    return image.resize((1240, 1754), Image.BILINEAR) if dpi != 300 and not native else image

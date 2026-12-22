@@ -169,6 +169,34 @@ class FurnitureTest(unittest.TestCase):
             self.assertNotIn("/3", text)
             self.assertTrue(text.startswith("Le présent rapport"))
 
+    def test_running_header_whose_page_number_is_misread(self):
+        # « 1/2 » read « 172 » on the first page (the slash taken for a 7),
+        # and a letter misread in the header of the second page.
+        pages = [raw_page([(300, 150, "Fiduciaire Romande SA – Rapport de révision 2025"), (2000, 150, "172")]
+                          + self.BODY),
+                 raw_page([(300, 150, "Fiduciaire Romande SA – Rappact de révision 2025"), (2000, 150, "2/2")]
+                          + self.BODY)]
+        for text in text_of(*pages):
+            self.assertTrue(text.startswith("Le présent rapport"), text)
+        # Other numbers that change are not page numbers: the lines stay.
+        pages = [raw_page(self.BODY + [(300, 3380, "Rapport annuel 2024"), (2000, 3380, "1/2")]),
+                 raw_page(self.BODY + [(300, 3380, "Rapport annuel 2025"), (2000, 3380, "172")])]
+        texts = text_of(*pages)
+        self.assertIn("Rapport annuel 2025 172", texts[1])
+
+    def test_footer_with_the_page_number_on_a_single_page(self):
+        # One page: no repetition to compare, but the line at the edge, apart
+        # from the text, ends with the number of the page.
+        page = raw_page(self.BODY + [(300, 3380, "L'Écho de la Vallée – janvier 2027"), (2100, 3380, "1")])
+        analysed, texts = ocr_core.build_pages([page])
+        self.assertNotIn("Écho", texts[0])
+        self.assertEqual(analysed[0].furniture_lines, [("L'Écho de la Vallée – janvier 2027 1", "running")])
+        # Another number, or a line that follows the text without a blank, stays.
+        page = raw_page(self.BODY + [(300, 3380, "L'Écho de la Vallée – janvier 2027"), (2100, 3380, "7")])
+        self.assertIn("Écho", text_of(page)[0])
+        page = raw_page(paragraph(300, 2900, LONG) + [(300, 3140, "Total des dossiers traités"), (2100, 3140, "1")])
+        self.assertIn("Total des dossiers traités", text_of(page)[0])
+
     def test_a_title_at_the_top_of_one_page_stays(self):
         first = raw_page([(300, 200, "Rapport annuel de la direction")] + self.BODY)
         second = raw_page(self.BODY)
@@ -231,6 +259,38 @@ class FurnitureTest(unittest.TestCase):
             self.assertIn("remercie tous les collaborateurs", text)
 
 
+class GarbledTest(unittest.TestCase):
+    """Boxes that are not text: the back of the sheet seen through the paper, read in mirror."""
+
+    FRENCH = {"le", "tableau", "ci-dessous", "compare", "nombre", "de", "dossiers", "ouverts", "et", "familles",
+              "aidées", "la", "variante", "a", "été", "retenue", "lors", "séance", "du", "décembre", "eel", "ova"}
+
+    def known(self, words):
+        return {w for w in words if w.casefold() in self.FRENCH}
+
+    def test_mirrored_lines_are_dropped(self):
+        page = raw_page([(300, 400, "Le tableau ci-dessous compare le nombre de dossiers ouverts", 0.99),
+                         (300, 500, "61 .25b06m3b 5b b1021 m2m001 m2 539mm 9092 58611", 0.60),
+                         (300, 600, "wbuo7 eukq aal 1m9tam eslude", 0.56),
+                         (300, 700, "auolllad eel ova noitszodallo)", 0.61),  # two words known by chance
+                         (1900, 800, "NONETNE", 0.76),  # a single word stays: it may be a name
+                         # badly read real text: words known, or a number, stay
+                         (300, 900, "La variante b) a retenue lorsde la séance du 2 décembre o2, pa vo", 0.62),
+                         (300, 1000, "2025 352 298", 0.55),
+                         (300, 1100, "Rochat", 0.70)])
+        analysed, texts = ocr_core.build_pages([page], self.known)
+        self.assertEqual(analysed[0].garbled, ["61 .25b06m3b 5b b1021 m2m001 m2 539mm 9092 58611",
+                                               "wbuo7 eukq aal 1m9tam eslude", "auolllad eel ova noitszodallo)"])
+        for kept in ("Le tableau ci-dessous", "La variante b) a retenue", "2025", "Rochat", "NONETNE"):
+            self.assertIn(kept, texts[0])
+
+    def test_well_read_or_without_dictionaries_nothing_is_dropped(self):
+        page = raw_page([(300, 400, "Le tableau compare les dossiers", 0.99), (300, 500, "wbuo7 eukq aal 1m9tam", 0.85)])
+        self.assertIn("wbuo7", text_of(page, known=self.known)[0])  # read with assurance: kept
+        page = raw_page([(300, 400, "Le tableau compare les dossiers", 0.99), (300, 500, "wbuo7 eukq aal 1m9tam", 0.56)])
+        self.assertIn("wbuo7", text_of(page)[0])
+
+
 RAGGED = [  # a paragraph aligned on the left only (« en drapeau »)
     "Le comité a décidé de remplacer la chaudière de la salle de gym, une installation datant de",
     "1974 et permettant à peine de chauffer la salle à",
@@ -279,6 +339,75 @@ class StructureTest(unittest.TestCase):
         self.assertEqual([line for line in text.splitlines() if line],
                          [intro, items[0], items[1], f"{items[2]} {items[3]}",
                           "Ces constats ont été discutés avec les responsables des unités."])
+
+    def test_first_item_of_a_list_whose_dashes_the_scan_lost(self):
+        # The paragraph ends with a full stop on a full line; the first item,
+        # whose « – » is lost, starts further right: it is an item too.
+        para = ["Pour pouvoir terminer la déclaration, il nous manque encore les pièces suivantes, que",
+                "nous vous remercions de nous faire parvenir avant la fin du mois pour terminer notre travail."]
+        items = ["l'attestation du troisième pilier lié de Madame ;", "le relevé fiscal de la banque cantonale ;",
+                 "les factures des frais médicaux non remboursés ;", "le décompte des frais de garde."]
+        lines = paragraph(277, 500, para) + [(393, 620 + 60 * k, text) for k, text in enumerate(items)]
+        lines.append((277, 860, "Avec nos remerciements, nous vous adressons nos salutations distinguées."))
+        text = text_of(raw_page(lines))[0]
+        self.assertEqual([line for line in text.splitlines() if line],
+                         [" ".join(para)] + items
+                         + ["Avec nos remerciements, nous vous adressons nos salutations distinguées."])
+
+    def test_paragraph_after_an_item_with_hanging_lines(self):
+        # « c) » and its text, the next lines under the text; the paragraph
+        # that follows is back at the margin.
+        lines = [(300, 500, "Trois variantes ont été étudiées :"),
+                 (300, 560, "a)"), (380, 560, "un raccordement au chauffage à distance ;"),
+                 (300, 620, "b)"), (380, 620, "une pompe à chaleur air-eau ;"),
+                 (300, 680, "c)"), (380, 680, "une solution mixte, avec une pompe à chaleur pour l'eau chaude", 0.98, 1500),
+                 (380, 740, "et le maintien de la chaudière actuelle comme appoint de chauffage.", 0.98, 1420),
+                 (300, 800, "La variante a) présente le coût d'exploitation le plus bas sur vingt ans,", 0.98, 1500),
+                 (300, 860, "mais elle dépend du calendrier du réseau.")]
+        text = text_of(raw_page(lines))[0]
+        self.assertEqual([line for line in text.splitlines() if line],
+                         ["Trois variantes ont été étudiées :", "a) un raccordement au chauffage à distance ;",
+                          "b) une pompe à chaleur air-eau ;",
+                          "c) une solution mixte, avec une pompe à chaleur pour l'eau chaude et le maintien de la "
+                          "chaudière actuelle comme appoint de chauffage.",
+                          "La variante a) présente le coût d'exploitation le plus bas sur vingt ans, mais elle "
+                          "dépend du calendrier du réseau."])
+
+    def test_paragraph_indented_on_its_first_line_stays_whole(self):
+        # The first line ends with a sentence; the next one is back at the
+        # margin: the same paragraph (it is not an item).
+        lines = [(300, 500, "Le comité s'est réuni le 5 mars à la salle du conseil.", 0.98, 1600),
+                 (300, 560, "Il a examiné les comptes de l'exercice écoulé.", 0.98, 1200),
+                 (380, 620, "Les membres ont approuvé le budget sans opposition.", 0.98, 1520),
+                 (300, 680, "Le président a remercié le caissier pour son travail.", 0.98, 1600),
+                 (300, 740, "La séance a été levée à 17 h.")]
+        text = text_of(raw_page(lines))[0]
+        self.assertEqual([line for line in text.splitlines() if line],
+                         ["Le comité s'est réuni le 5 mars à la salle du conseil. Il a examiné les comptes de "
+                          "l'exercice écoulé.",
+                          "Les membres ont approuvé le budget sans opposition. Le président a remercié le "
+                          "caissier pour son travail. La séance a été levée à 17 h."])
+
+    def test_narrow_ragged_column_on_the_right(self):
+        # A main column and, on the right, a narrow agenda (22 % of the
+        # width) in ragged text: each entry is one paragraph.
+        main = [f"Ligne {k} du texte principal de l'article, justifiée sur toute la largeur de" for k in range(1, 13)]
+        main[-1] = "la colonne principale."
+        entries = [["5 mars : séance", "d'information sur la", "caisse de pension, salle", "du conseil."],
+                   ["19 mars : visite de la", "nouvelle station de", "pompage de Lourtier."],
+                   ["2 avril : marché de", "printemps sur la place", "centrale."],
+                   ["16 avril : assemblée", "générale de la société", "de développement."]]
+        lines = paragraph(250, 500, main)
+        y = 500
+        for entry in entries:
+            widths = [CHAR * 22] + [CHAR * len(t) for t in entry[1:]]
+            lines += [(1900, y + 60 * k, text, 0.98, width) for k, (text, width) in enumerate(zip(entry, widths))]
+            y += 60 * len(entry) + 40
+        text = text_of(raw_page(lines))[0]
+        paragraphs = [p.strip().replace("\n", " ⏎ ") for p in text.split("\n\n") if p.strip()]
+        for entry in entries:
+            self.assertIn(" ".join(entry), paragraphs)
+        self.assertIn(" ".join(main), paragraphs)
 
     def test_paragraphs_are_joined_and_separated(self):
         lines = paragraph(300, 600, LONG) + paragraph(300, 900, LONG[:2])
@@ -443,6 +572,29 @@ class LineEndTest(unittest.TestCase):
         self.assertEqual(self.join(lines), "Les entretiens avec les collaborateurs ont lieu chaque année ; "
                                            "le porte-parole les annonce le week-end précédent, comme le "
                                            "prévoit le rapport annuel de la direction générale.")
+
+    def test_word_cut_into_two_words_is_glued(self):
+        """Like hunspell, the fake French dictionary accepts any two known words
+        joined by a hyphen (« seule-ment »): the joined French word wins; a real
+        compound keeps its hyphen, even when English knows it glued (« rendezvous »)."""
+        french = {"seulement", "seule", "ment", "journée", "jour", "née", "souvent", "sou", "vent", "forte",
+                  "fortement", "porte", "parole", "porte-parole", "rendez", "vous", "rendez-vous", "week-end",
+                  "end", "grand", "mère", "grand-mère", "après", "midi", "après-midi", "auto", "école",
+                  "la", "le", "et", "il", "vient", "pour", "un", "une", "nous", "voir", "chaque"}
+        english = {"rendezvous", "weekend", "week", "end"}
+
+        def accepted(word, dictionary):
+            parts = word.split("-")
+            return word in dictionary or (len(parts) > 1 and all(p in dictionary for p in parts))
+
+        def known(words, french_only=False):
+            return {w for w in words if accepted(w, french) or (not french_only and accepted(w, english))}
+
+        lines = ["Il vient seule-", "ment pour la jour-", "née et sou-", "vent le porte-", "parole et la grand-",
+                 "mère pour un rendez-", "vous chaque après-", "midi, forte-", "ment."]
+        self.assertEqual(self.join(lines, known=known),
+                         "Il vient seulement pour la journée et souvent le porte-parole et la grand-mère "
+                         "pour un rendez-vous chaque après-midi, fortement.")
 
     def test_capital_after_the_hyphen(self):
         self.assertEqual(self.join(["Le rapport a été rédigé par Jean-", "Pierre Martin à Saint-",

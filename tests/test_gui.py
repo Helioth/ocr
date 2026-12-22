@@ -139,7 +139,10 @@ class GuiTest(unittest.TestCase):
         for name in ("glm-ocr:latest", "qwen2.5-coder:7b", "qwen3:0.6b"):
             self.assertIn("peu adapté", labels[name])
         self.assertEqual(window.selected_model(), ocr_app.NO_MODEL_ID, "no correction by default (measured)")
-        self.assertIn("0,1 point", window.model_combo.get_tooltip_text())
+        tooltip = window.model_combo.get_tooltip_text()
+        self.assertIn("0,71 à 0,67 %", tooltip)  # the measure of bench/README.md, the duration of README.md
+        self.assertIn("20 à 35 s de plus par page envoyée", tooltip)
+        self.assertNotIn("minute", tooltip)
         self.assertFalse(window.start_button.get_sensitive(), "no document yet")
 
     def test_ollama_unreachable_offers_no_llm_only(self):
@@ -310,10 +313,25 @@ class GuiTest(unittest.TestCase):
         self.addCleanup(os.environ.pop, "FAKE_WORKDIR", None)
         window = self.window(self.pdf)
         self.run_to_end(window)
-        self.assertIn("inattendue (code 3)", self.messages[0][1])
-        self.assertIn("RuntimeError: boum", self.messages[0][1])
+        message = self.messages[0][1]
+        self.assertIn("inattendue : code de sortie 3.", message)
+        self.assertIn("RuntimeError: boum", message)
+        # the engine's loading messages and their colour codes stay in the technical log
+        self.assertNotIn("\x1b", message + self.log_text(window))
+        self.assertNotIn("Creating model", message + self.log_text(window))
+        self.assertIn(f"journal technique : {ocr_app.RUN_LOG}", message)
         self.assertTrue(workdir.is_dir(), "a crashed run keeps its files for diagnosis")
         self.assertIn(str(workdir), self.log_text(window))
+
+    def test_process_killed_by_the_system(self):
+        os.environ["FAKE_MODE"] = "crash"
+        os.environ["FAKE_KILLED"] = "1"
+        self.addCleanup(os.environ.pop, "FAKE_KILLED", None)
+        window = self.window(self.pdf)
+        self.run_to_end(window)
+        message = self.messages[0][1]
+        self.assertIn("arrêté de force par le système, souvent faute de mémoire (SIGKILL)", message)
+        self.assertNotIn("code -9", message)
 
     def test_written_text_counts_even_if_the_exit_is_disturbed(self):
         os.environ["FAKE_MODE"] = "done_then_fail"

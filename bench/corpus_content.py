@@ -19,6 +19,10 @@ Added in OCR 1.1.1 (documents K, L, M):
   ("hang", label, text)   numbered item with a wide hanging gap (typewriter style)
   ("note", text)          footnote at the bottom of the current page (small type, above the footer)
   ("vspace", pt)          vertical space
+Added in OCR 1.1.2 (documents N, O):
+  ("side", side_blocks, main_blocks, frac, "right")  the narrow column on the right (ragged); the
+                          truth reads the main column first
+  "hyphenate": "auto"     justified text cut at the Liang hyphenation points of hyph_fr_CH
 A document may set "justify": False (ragged right, the default of word processors).
 A table is ("table", rows, fracs) or ("table", rows, fracs, {"grid": False}) for a table
 without rules.  "header" works like "footer", at the top of the page (excluded from the truth).
@@ -396,4 +400,99 @@ DOC_M = {
     ],
 }
 
-DOCUMENTS = [DOC_A, DOC_B, DOC_C, DOC_D, DOC_K, DOC_L, DOC_M]
+# ---------------------------------------------------------------------------
+# OCR 1.1.2: an annual report set in EB Garamond (old-style figures: « 1 »
+# looks like a small « I », « 0 » like « o »), justified and hyphenated
+# automatically, with lettered items whose lines hang under their text; a
+# newsletter with a narrow ragged agenda on the right and a list whose
+# dashes the scan loses, after a paragraph that ends with a full stop.
+# ---------------------------------------------------------------------------
+
+DOC_N = {
+    "name": "N_rapport",
+    "font": "garamond", "size_pt": 12, "line": 1.2, "after_pt": 7, "list_after_pt": 2,
+    "hyphenate": "auto", "bullet": "•",
+    "header": {"left": "Fondation Sainte-Agathe – Rapport annuel 2025"},
+    "footer": {"right": "{n}"},
+    "blocks": [
+        ("title", "Rapport annuel 2025"),
+        ("meta", "Approuvé par le conseil de fondation le 18 mars 2026"),
+        ("h1", "Activités de l'exercice"),
+        ("p", "En 2025, la fondation a soutenu 530 familles domiciliées dans les 14 communes du district, "
+              "contre 471 en 2024. Les demandes reçues ont atteint 1 402, dont 1 118 ont été acceptées "
+              "après examen ; le délai moyen de traitement est descendu de 23 à 17 jours ouvrables."),
+        ("p", "Les dons des particuliers se sont élevés à CHF 384 120, en progression de 9,5 % sur une "
+              "année. Les entreprises de la région ont versé CHF 96 450 et les collectivités publiques "
+              "CHF 212 000, conformément aux conventions signées en 2023 pour une durée de cinq ans."),
+        ("p", "Le conseil de fondation s'est réuni à 6 reprises. Il a examiné trois options pour "
+              "l'utilisation de la réserve constituée depuis 2019 :"),
+        ("item", "a)", "l'acquisition d'un immeuble de 12 logements à loyer modéré, situé à proximité de "
+                       "la gare, dont le prix demandé est de CHF 4 850 000 ;"),
+        ("item", "b)", "la création d'un fonds de garantie de loyer, doté de CHF 750 000, qui permettrait "
+                       "d'aider environ 180 ménages par année ;"),
+        ("item", "c)", "une solution mixte, combinant un fonds de garantie réduit et la location de 8 "
+                       "appartements auprès des coopératives partenaires de la fondation."),
+        ("p", "La variante b) a été retenue lors de la séance du 2 décembre 2025, par 7 voix contre 2. "
+              "Elle entrera en vigueur le 1er juillet 2026, après l'adoption du règlement d'application."),
+        ("page",),
+        ("h1", "Comptes de l'exercice"),
+        ("p", "Le total des produits s'établit à CHF 1 448 310 et celui des charges à CHF 1 392 875, "
+              "ce qui laisse un excédent de CHF 55 435, attribué au capital de la fondation. Les frais "
+              "administratifs représentent 7,8 % des charges, un taux inférieur à la moyenne de 11 % "
+              "observée parmi les institutions comparables du canton."),
+        ("table", [
+            ["Poste", "2024", "2025"],
+            ["Dons des particuliers", "350 780", "384 120"],
+            ["Entreprises", "88 300", "96 450"],
+            ["Collectivités publiques", "212 000", "212 000"],
+            ["Aides versées", "1 205 640", "1 287 905"],
+            ["Frais administratifs", "101 210", "104 970"],
+        ], [0.50, 0.25, 0.25]),
+        ("p", "Les comptes ont été révisés par la fiduciaire Rochat & Python SA, à Martigny, qui en "
+              "recommande l'approbation sans réserve dans son rapport du 27 février 2026. Le conseil "
+              "remercie chaleureusement les 41 bénévoles, qui ont consacré ensemble plus de 2 600 heures "
+              "à l'accueil des familles."),
+        ("sign", "Pour le conseil de fondation : Hélène Vouilloz, présidente"),
+    ],
+}
+
+DOC_O = {
+    "name": "O_journal",
+    "font": "liberation_serif", "size_pt": 11, "line": 1.2, "after_pt": 6, "list_after_pt": 2,
+    "hyphenate": "auto", "bullet": "–",
+    "footer": {"left": "L'Écho de la Vallée – janvier 2027", "right": "{n}"},
+    "blocks": [
+        ("title", "L'Écho de la Vallée"),
+        ("meta", "Journal de la commune de Bagnes-Dessus – numéro 112"),
+        ("side", [
+            ("h2", "Agenda"),
+            ("p", "5 mars : séance d'information sur la caisse de pension, salle du conseil."),
+            ("p", "19 mars : visite de la nouvelle station de pompage de Lourtier."),
+            ("p", "2 avril : marché de printemps sur la place centrale, dès 9 heures."),
+            ("p", "16 avril : assemblée générale de la société de développement."),
+        ], [
+            ("h2", "Nouvelle station de pompage"),
+            ("p", "Après deux années de travaux, la nouvelle station de pompage de Lourtier a été mise en "
+                  "service le 4 décembre. Elle remplace l'ancienne installation, construite en 1962, dont "
+                  "les pompes consommaient près du double d'électricité pour le même débit."),
+            ("p", "La station alimente désormais les villages de Lourtier, de Sarreyer et de Fionnay. Son "
+                  "réservoir de 800 mètres cubes garantit deux jours de consommation en cas de panne du "
+                  "réseau électrique, grâce à un groupe de secours installé dans le local technique."),
+            ("p", "Le chantier a coûté 2,4 millions de francs, soit 150 000 francs de moins que le crédit "
+                  "voté par l'assemblée primaire. Une visite publique sera organisée au printemps."),
+        ], 0.24, "right"),
+        ("h1", "Déchetterie : nouveaux horaires"),
+        ("p", "Dès le 1er février, la déchetterie intercommunale ouvrira aussi le mardi soir, de 17 h à "
+              "19 h. Les autres horaires restent inchangés. Les employés de la voirie rappellent que "
+              "certains déchets ne sont jamais acceptés à la déchetterie et doivent être rapportés au "
+              "point de vente."),
+        ("bullet", "les pneus de voiture et les jantes ;"),
+        ("bullet", "les bouteilles de gaz, même vides ;"),
+        ("bullet", "les médicaments et les seringues ;"),
+        ("bullet", "les produits chimiques des exploitations agricoles."),
+        ("p", "En cas de doute, le personnel de la déchetterie vous renseigne volontiers, ou vous pouvez "
+              "consulter le site de la commune."),
+    ],
+}
+
+DOCUMENTS = [DOC_A, DOC_B, DOC_C, DOC_D, DOC_K, DOC_L, DOC_M, DOC_N, DOC_O]

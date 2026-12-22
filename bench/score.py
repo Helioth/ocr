@@ -31,7 +31,7 @@ from metrics import aggregate, flat, page_scores, strip_page_markers  # noqa: E4
 
 HEADING_KINDS = ("title", "subtitle", "h1", "h2")
 
-LEVELS = ["propre", "leger", "moyen", "fort", "tourne"]
+LEVELS = ["propre", "leger", "moyen", "fort", "tourne", "extreme", "transparence"]
 
 
 def load_truth(corpus):
@@ -146,8 +146,8 @@ def score_delivered(root, truth, levels, docs):
 
 def print_table(title, rows, times, levels):
     print(f"| {title} | niveau | unités | CER % | WER % | BoW-F1 % | ordre % | sauts R % | sauts P % "
-          "| pieds restants | s/page |")
-    print("|---|---|---|---|---|---|---|---|---|---|---|")
+          "| pieds restants | traits d'union en trop | s/page |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|")
     everything = []
     for level in levels + ["total"]:
         group = everything if level == "total" else rows.get(level)
@@ -160,7 +160,7 @@ def print_table(title, rows, times, levels):
         speed = f"{statistics.mean(t):.0f}" if t else "–"
         print(f"| | {level} | {len(group)} | {100 * a['CER']:.2f} | {100 * a['WER']:.2f} | {100 * a['BoW_F1']:.1f} "
               f"| {100 * a['order']:.1f} | {100 * a['brk_recall']:.0f} | {100 * a['brk_prec']:.0f} "
-              f"| {a['footers_left']} | {speed} |")
+              f"| {a['footers_left']} | {a['hyphens_kept']} | {speed} |")
 
 
 def main():
@@ -169,7 +169,7 @@ def main():
     mode.add_argument("--raw", help="folder of raw PaddleOCR results (<pdf stem>/page-N.json)")
     mode.add_argument("--delivered", help="folder of delivered documents (<pdf stem>/document.txt)")
     parser.add_argument("--levels", default=",".join(LEVELS))
-    parser.add_argument("--docs", default="A,B,C,D")
+    parser.add_argument("--docs", default="A,B,C,D,K,L,M,N,O")
     parser.add_argument("--corpus", default=str(BENCH / "corpus"))
     parser.add_argument("--per-page", action="store_true")
     parser.add_argument("--no-dict", action="store_true", help="layout without dictionaries")
@@ -189,7 +189,7 @@ def main():
             a = aggregate([scores])
             print(f"|   {name} p{n} | | | {100 * a['CER']:.2f} | {100 * a['WER']:.2f} | {100 * a['BoW_F1']:.1f} "
                   f"| {100 * a['order']:.1f} | {100 * a['brk_recall']:.0f} | {100 * a['brk_prec']:.0f} "
-                  f"| {a['footers_left']} | |")
+                  f"| {a['footers_left']} | {a['hyphens_kept']} | |")
     else:
         rows, times = score_delivered(Path(args.delivered), truth, levels, docs)
         print_table(args.title or Path(args.delivered).name, rows, times, levels)

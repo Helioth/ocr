@@ -19,6 +19,9 @@ Other measures:
                « : » at the end of a line no longer makes a right break count as wrong;
                see ``breaks_found``)
   cut_words    « obli- gatoire »-like residues (letter, hyphen, space, lowercase letter)
+  hyphens_kept (1.1.2) words of the output with a hyphen whose joined form is a word of the
+               reference and whose hyphenated form is not (« seule-ment » for « seulement »):
+               a line-end hyphen kept by mistake
   footers      footer / page-number lines left in the output
 """
 
@@ -184,6 +187,10 @@ def page_scores(units, hyp, footers=()):
     ref_breaks, hit = breaks_found(rw, hw, to_hyp)
     hyp_breaks, good = breaks_found(hw, rw, to_ref)
     cut = len(re.findall(r"[^\W\d_]- [a-zà-ÿ]", normalise(hyp)))
+    bare = lambda w: w.strip(".,;:!?()[]«»\"'")
+    ref_set = {bare(w) for w in r_w}
+    kept = sum(1 for w in map(bare, h_w)
+               if "-" in w.strip("-") and w not in ref_set and w.replace("-", "") in ref_set)
     lines = [l.strip() for l in hyp.splitlines() if l.strip()]
     foot = 0
     for f in footers:
@@ -199,7 +206,7 @@ def page_scores(units, hyp, footers=()):
         "ref_words": len(r_w), "hyp_words": len(h_w), "word_errors": word_errors,
         "common": common, "lcs": lcs,
         "ref_breaks": ref_breaks, "hit_breaks": hit, "hyp_breaks": hyp_breaks, "good_breaks": good,
-        "cut_words": cut, "footers_left": foot,
+        "cut_words": cut, "hyphens_kept": kept, "footers_left": foot,
     }
 
 
@@ -219,6 +226,7 @@ def aggregate(rows):
         "brk_recall": ratio(tot["hit_breaks"], tot["ref_breaks"]),
         "brk_prec": ratio(tot["good_breaks"], tot["hyp_breaks"]),
         "cut_words": tot["cut_words"],
+        "hyphens_kept": tot["hyphens_kept"],
         "footers_left": tot["footers_left"],
         "pages": len(rows),
     }
