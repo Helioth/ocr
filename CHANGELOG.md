@@ -9,7 +9,7 @@ Sixième audit de fond : les débuts de phrase courts mal lus sont de nouveau r�
   - Exemples : « Volci le rapport » → « Voici le rapport », « Dcpuis mars » → « Depuis mars ».
   - Les autres mots courts gardent la règle des noms : « Paln a signé » reste, bien que « pain » soit français.
   - Toutes les protections de la 1.1.4 restent : un seul sens possible, dictionnaire français seulement, décision à chaque occurrence.
-  - En contrepartie, un nom qui ne diffère d'un de ces mots que par une confusion de l'OCR, en tête d'une phrase qui continue en minuscules, devient ce mot.
+  - En contrepartie, un nom qui ne diffère d'un de ces mots que par une confusion de l'OCR, en tête d'une phrase qui continue en minuscules, devient ce mot : « Elie a présenté le budget » → « Elle a présenté le budget ». Le nom reste intact si le document le cite aussi ailleurs (« M. Elie », « Elie Meier ») ou si le dictionnaire le connaît (« Simon », « Pius »).
 - **Accent étranger dans un titre.** Un mot à majuscule d'au moins 7 lettres dont les seuls signes étrangers sont des accents au-dessus d'une voyelle que le français accentue aussi (« á », « í », « ó », « ú ») prend l'accent français, où qu'il soit, quand le mot obtenu est français : c'est un nom commun dans un titre (« le fonds Hópitaux » → « le fonds Hôpitaux »). Un nom garde son accent (« Martínez », « Ibáñez »).
 - **Vérifications.**
   - Les 278 noms étrangers de mes mesures restent tels quels, qu'ils soient seuls, en tête de phrase, dans une liste, après un titre ou au milieu d'une phrase ; seul « pošta » en minuscules change, comme en 1.1.4.
