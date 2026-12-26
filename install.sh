@@ -98,7 +98,7 @@ Categories=Office;
 MimeType=application/pdf;image/png;image/jpeg;image/tiff;image/bmp;image/webp;
 StartupNotify=true
 StartupWMClass=OCR
-Keywords=OCR;PDF;text;PaddleOCR;Ollama;LLM;scan;
+Keywords=PDF;text;PaddleOCR;Ollama;LLM;scan;
 EOF
 chmod 0644 "$temporary"
 mv -f "$temporary" "$DESKTOP_FILE"
