@@ -1,14 +1,16 @@
 # OCR
 
-**Turn scanned French documents into clean, readable text, entirely on your own computer.**
+**Turn scanned documents, in French or in English, into clean, readable text, entirely on your own computer.**
 
 OCR is a small GTK application for Linux. Drop PDF files or images on the window, press *Start OCR*, and each document gets a text file (`.txt`) or a Markdown file (`.md`) next to it. The recognition is done by [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR); what this project adds is everything around it: page cleaning, reading order, paragraphs, lists, tables, page headers and footers, words cut at a line end, and cautious corrections checked against dictionaries.
 
 ![The OCR window](docs/screenshot.png)
 
-## Made for French documents
+## French and English documents
 
-The interface is in English, but the text rules are written and measured for documents **in French**: recognition model, dictionaries, typography, abbreviations, names after “M.” or “Mme”. English words and foreign names inside a French document are respected. A document entirely in another language can be read, but nobody has measured how well.
+The text rules are written and measured for documents **in French and in English**: dictionaries, words cut at a line end, abbreviations, accents, names after “Mme” or “Mr.”. The language is detected in each document; you can also choose it yourself. Words of the other language and foreign names are respected.
+
+A document in a third language can be read if it uses the Latin alphabet, but nobody has measured how well. The interface is in English.
 
 ## Features
 
@@ -25,7 +27,9 @@ The steps and the reasons behind them are described in [docs/how-it-works.md](do
 
 ## Accuracy
 
-Measured on a synthetic corpus of 80 pages: invented administrative documents, damaged the way a scanner would. The corpus generator is in [`bench/`](bench/README.md), so the figures can be reproduced.
+Measured on synthetic pages: invented administrative documents, damaged the way a scanner would. The corpus generator is in [`bench/`](bench/README.md), so the figures can be reproduced.
+
+**In French, 80 pages**
 
 | Scan quality | Pages | Wrong characters |
 | --- | --- | --- |
@@ -38,7 +42,20 @@ Measured on a synthetic corpus of 80 pages: invented administrative documents, d
 | Extreme, 150 DPI, faded and stained | 9 | 4.83% |
 | **All pages** | **80** | **0.87%** |
 
-These figures come from synthetic pages in French. Real documents may do better or worse, and handwriting is not covered at all. Proofread anything that matters.
+**In English, 28 pages**
+
+| Scan quality | Pages | Wrong characters |
+| --- | --- | --- |
+| Clean, 300 DPI | 8 | 0.44% |
+| Average, 200 DPI | 8 | 0.58% |
+| Poor, 150 DPI | 8 | 0.81% |
+| Strong show-through, 200 DPI | 2 | 4.55% |
+| Extreme, 150 DPI, faded and stained | 2 | 1.82% |
+| **All pages** | **28** | **0.93%** |
+
+Nearly half of the English errors are not misreadings: they come from one page header that the application cannot recognise as such, because it is printed only once. Without it the total is 0.50%, and 0.07% on clean pages. The English corpus is smaller than the French one, so its figures are less certain.
+
+These figures come from synthetic pages. Real documents may do better or worse, and handwriting is not covered at all. Proofread anything that matters.
 
 A scanned page takes about 45 seconds on a laptop processor with 4 threads and no graphics card, plus about 20 seconds to load the engine once per batch.
 
@@ -49,7 +66,7 @@ A scanned page takes about 45 seconds on a laptop processor with 4 threads and n
 | Python 3 with GTK 3 (PyGObject), as `/usr/bin/python3` | the window |
 | poppler command-line tools | reading PDF files |
 | PaddleOCR 3.x in its own virtual environment | the recognition |
-| `enchant-2` with French and English hunspell dictionaries | joining cut words, corrections |
+| `enchant-2` with a French and an English dictionary | joining cut words, corrections |
 | Git | the update button |
 | Ollama and a model (optional) | the LLM correction |
 
@@ -100,6 +117,7 @@ To uninstall, delete that file, the application folder, `~/.config/ocr` and `~/.
 Start *OCR* from the application menu (Office), or run `ocr_app.py [files…]`.
 
 - **Output**: next to each document by default, or in a folder of your choice. An existing file is replaced only after confirmation.
+- **Language**: detected in each document, or imposed. Choose it yourself only when the text is very short.
 - **Page markers**: `=== Page 2/5 ===` before each page, unless you turn them off.
 - **Cancel** works at any time and leaves no partial file.
 - **Log**: what was cleaned, straightened, removed or corrected, page by page. A page that was hard to read is reported.
@@ -111,6 +129,7 @@ cd ~/Applications/OCR
 PY=~/paddleocr/.venv/bin/python
 $PY ocr_pipeline.py scan1.pdf scan2.jpg
 $PY ocr_pipeline.py *.pdf --output-dir texts --markdown
+$PY ocr_pipeline.py label.png --language en
 $PY ocr_pipeline.py report.pdf --model gemma3:4b --overwrite
 ```
 
@@ -120,7 +139,7 @@ For a protected PDF, prefer the `OCR_PDF_PASSWORD` variable to `--password`: oth
 
 ### Is the LLM correction worth it?
 
-Rarely. Once the dictionaries have done their work, few errors are left that a model could repair. With `gemma3:4b` on a laptop processor, poor pages went from 0.71% to 0.67% of wrong characters and average pages did not change, for 20 to 35 seconds more per page. It may help on very bad scans.
+Rarely. Once the dictionaries have done their work, few errors are left that a model could repair. With `gemma3:4b` on a laptop processor, poor pages went from 0.71% to 0.67% of wrong characters and average pages did not change, for 20 to 35 seconds more per page. English documents give the same picture (0.81% to 0.79% on poor pages). It may help on very bad scans: 1.82% to 1.65% on two extreme English pages, with one name damaged.
 
 ## Privacy
 

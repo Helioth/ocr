@@ -30,6 +30,7 @@ OCR_TESTS_PADDLE=1 ./run_tests.sh   # also through the real PaddleOCR, a few min
 | `ocr_pipeline.py` | processing, run with the Python of PaddleOCR |
 | `ocr_layout.py` | reading order, paragraphs, lists, tables |
 | `ocr_core.py` | text rules, checks of the LLM suggestions |
+| `ocr_language.py` | French and English: dictionaries, word lists, detection |
 | `ocr_ollama.py` | Ollama client |
 | `ocr_update.py` | update from GitHub |
 | `ocr_system.py` | names of the system packages on each distribution |
@@ -37,8 +38,8 @@ OCR_TESTS_PADDLE=1 ./run_tests.sh   # also through the real PaddleOCR, a few min
 | `reference/ocr_script_v5.sh` | the French shell script this application replaced; the tests compare the footer rules with it, so it stays unchanged |
 
 - Standard library only, except PyGObject for the window and the packages that PaddleOCR brings for the pipeline.
-- `ocr_layout.py` and `ocr_core.py` import nothing outside the standard library.
-- Interface, messages, comments and documentation are in English. French appears only as data: word lists, examples, the LLM prompt.
+- `ocr_layout.py`, `ocr_core.py` and `ocr_language.py` import nothing outside the standard library.
+- Interface, messages, comments and documentation are in English. French appears only as data: word lists, examples, the LLM prompt for French documents.
 - Thresholds are named constants, with the measurement that justifies them.
 
 ## Changing a text or layout rule

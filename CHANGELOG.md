@@ -2,6 +2,17 @@
 
 The versions before 1.2.0 were written for private use, with a French interface. Their entries are summarised here; the measurements are in `bench/README.md` and the original notes, in French, are in the Git history.
 
+## 1.3.0 — 2026-12-26
+
+**Documents in English.** Up to now the French rules were applied to every document, and they damaged correct English words: “cross-cut” became “cross-eut”, “part-time” became “part-tine”.
+
+- **Language detected in each document**, French or English, and written in the log. A *Language* choice in the window and `--language auto|fr|en` on the command line impose one. A batch may mix both languages.
+- **English rules.** American and British dictionaries, abbreviations, titles, compounds, stains read as accents (“löck” → “lock”), ordinals and decades (“the Sth of May” → “the 5th of May”, “196os” → “1960s”), words glued together (“ofthe” → “of the”) or cut at a line end without their hyphen (“neigh bouring” → “neighbouring”). The optional LLM correction gets an English prompt.
+- **English bench.** 28 synthetic pages: 0.93% of wrong characters, against 1.03% with 1.2.0. The details are in `bench/README.md`.
+- **Amounts.** Zeros all read as letters after a thousands separator are repaired in both languages: “385,ooo” → “385,000”.
+- **Markdown.** A line of an English address (“14 Quay Street”) is no longer marked as a heading.
+- **Documents in French.** The text is unchanged on the documents compared.
+
 ## 1.2.0 — 2026-12-26
 
 First public version. The text produced is the same as with 1.1.5, byte for byte, on the documents compared.

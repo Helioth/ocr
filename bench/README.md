@@ -146,15 +146,15 @@ Layout replayed on the same raw results (14 PDFs, 28 pages) with 1.2.0, which ap
 
 | Level | Pages | CER 1.2.0 | CER 1.3.0 | WER 1.2.0 | WER 1.3.0 |
 | --- | --- | --- | --- | --- | --- |
-| propre | 8 | 0.57 | 0.46 | 1.22 | 0.80 |
-| moyen | 8 | 0.66 | 0.60 | 2.02 | 1.60 |
+| propre | 8 | 0.57 | 0.44 | 1.22 | 0.74 |
+| moyen | 8 | 0.66 | 0.58 | 2.02 | 1.54 |
 | fort | 8 | 0.91 | 0.81 | 3.40 | 2.87 |
 | extreme | 2 | 2.07 | 1.82 | 13.83 | 11.86 |
 | transparence | 2 | 4.55 | 4.55 | 3.99 | 3.99 |
-| **total** | 28 | **1.03** | **0.94** | 3.22 | 2.67 |
+| **total** | 28 | **1.03** | **0.93** | 3.22 | 2.64 |
 
 - Breaks R / P: 100 / 100 at every level. Reading order: 100%.
-- **Header of the letter** (EC): printed only on page 2, it repeats nowhere, so nothing tells it from the text and it stays on the four scans. This single line makes 172 of the 373 wrong characters. Without it: total 0.51, propre 0.09, moyen 0.23, fort 0.44.
+- **Header of the letter** (EC): printed only on page 2, it repeats nowhere, so nothing tells it from the text and it stays on the four scans. This single line makes 172 of the 369 wrong characters. Without it: total 0.50, propre 0.07, moyen 0.21, fort 0.44.
 - **Damage done by the French rules.** 1.2.0 changed words that had been read right: “cross-cut” → “cross-eut”, “flat-rate” → “fiat-rate”, “part-time” → “part-tine”, and removed the dot of “Inc.”.
 - **Corrections of 1.3.0**: every changed word is a word of the document.
 
@@ -228,11 +228,21 @@ At 42% of the ink of the other side, PaddleOCR read it as real lines on almost e
 
 ### LLM correction
 
-`gemma3:4b`, documents A to D, layout of 1.1.1, processor only:
+`gemma3:4b`, processor only. French, documents A to D, layout of 1.1.1:
 
 | Level | Pages sent | CER before → after | Useful / neutral / harmful | Refused | s per page sent |
 | --- | --- | --- | --- | --- | --- |
 | moyen | 7 of 8 | 0.08 → 0.08 | 0 / 0 / 0 | 14 | 21 |
 | fort | 7 of 8 | 0.71 → 0.67 | 4 / 1 / 0 | 15 | 26 |
+
+English, the four documents, layout of 1.3.0 before its last two rules (decades such as “19sos”, cuts whose hyphen is lost):
+
+| Level | Pages sent | CER before → after | Useful / neutral / harmful | Refused | s per page sent |
+| --- | --- | --- | --- | --- | --- |
+| moyen | 6 of 8 | 0.60 → 0.58 | 2 / 0 / 0 | 10 | 28 |
+| fort | 8 of 8 | 0.81 → 0.79 | 2 / 1 / 0 | 10 | 28 |
+| extreme | 2 of 2 | 1.82 → 1.65 | 6 / 0 / 1 | 1 | 43 |
+
+The harmful change is a misread name taken for another word (“Rochforo”, for “Rochford”, → “Rochefort”).
 
 The unknown words are mostly names, so almost every page is sent for a very small gain. This is why the correction is off by default.
