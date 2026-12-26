@@ -50,11 +50,11 @@ def main():
     args = parser.parse_args()
     loaded = [] if args.dry_run else [m.get("name") for m in ocr_ollama._request("/api/ps").get("models", [])]
     if not args.force and any(name != args.model for name in loaded):
-        sys.exit(f"Ollama a déjà un autre modèle chargé ({', '.join(loaded)}) : un banc d'essai tourne "
-                 "peut-être. Relancer plus tard (ou --force).")
+        sys.exit(f"Ollama already has another model loaded ({', '.join(loaded)}): a benchmark may be "
+                 "running. Try again later (or --force).")
     checker = ocr_pipeline.SpellChecker()
     if not checker.available:
-        sys.exit("enchant-2 et un dictionnaire français sont nécessaires.")
+        sys.exit("enchant-2 and a French dictionary are needed.")
     truth = load_truth(Path(args.corpus))
     levels = [lv for lv in LEVELS if lv in args.levels.split(",")]
     results = []
@@ -90,8 +90,8 @@ def main():
             print(f"{entry['page']}: {len(words)} suspects, {entry['seconds']} s, "
                   f"erreurs {entry['before']} → {entry['after']} {verdicts}", flush=True)
     print()
-    print("| niveau | pages | appels | CER avant % | CER après % | corrections : utiles / neutres / nuisibles "
-          "| écartées | s par page appelée | s par page (moyenne) |")
+    print("| level | pages | calls | CER before % | CER after % | corrections: useful / neutral / harmful "
+          "| refused | s per page sent | s per page (mean) |")
     print("|---|---|---|---|---|---|---|---|---|")
     for level in levels:
         rows = [r for r in results if r["level"] == level]

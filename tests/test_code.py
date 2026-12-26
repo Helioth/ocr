@@ -1,7 +1,7 @@
 """Checks of the source code itself (no engine, no dictionary).
 
 - No name is assigned twice at the top of a module: in 1.1.2 a second
-  ``_ABBREVIATIONS`` replaced the first one and « etc. » lost its dot.
+  ``_ABBREVIATIONS`` replaced the first one and “etc.” lost its dot.
 - The thresholds of the layout are named constants, at the top of
   ``ocr_layout.py``, with the measure behind them: no decimal literal in
   the body of a function.
@@ -21,7 +21,7 @@ def top_level_names(tree):
     alternatives, a name may be bound once in each)."""
     names = []
 
-    def assigned(target):  # « A = … », « A, B = … »; not « os.environ[…] = … »
+    def assigned(target):  # “A = …”, “A, B = …”; not “os.environ[…] = …”
         if isinstance(target, ast.Name):
             return [target.id]
         if isinstance(target, (ast.Tuple, ast.List)):
@@ -37,7 +37,7 @@ def top_level_names(tree):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             return [name for target in targets for name in assigned(target)]
         if isinstance(node, (ast.Import, ast.ImportFrom)):
-            # « import urllib.error » and « import urllib.request » bind the same package: one name
+            # “import urllib.error” and “import urllib.request” bind the same package: one name
             return [alias.asname or alias.name for alias in node.names]
         return []
 

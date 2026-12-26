@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_JOBS = 4
 FAILED_MODULE = "unittest.loader._FailedTest."
 SKIPPED_MODULE = "unittest.loader.ModuleSkipped."
-# the end of a unittest run: « Ran 12 tests in 0.3s », a blank line, « OK… » or « FAILED… »
+# the end of a unittest run: “Ran 12 tests in 0.3s”, a blank line, “OK…” or “FAILED…”
 SUMMARY = re.compile(r"^Ran (\d+) tests? in [\d.]+s\n\n(OK|FAILED)\b(.*)$", re.MULTILINE)
 
 

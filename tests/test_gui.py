@@ -388,7 +388,7 @@ class GuiTest(unittest.TestCase):
         self.assertEqual([run["input"] for run in runs], [str(self.pdf), str(second), str(failing)])
         # One pipeline process for the whole batch: PaddleOCR is loaded once.
         self.assertEqual(len({run["pid"] for run in runs}), 1)
-        self.assertEqual(self.log_text(window).count("Initialisation de PaddleOCR"), 1)
+        self.assertEqual(self.log_text(window).count("Loading PaddleOCR"), 1)
         self.assertTrue(self.output.is_file())
         self.assertTrue((self.folder / "lettre.txt").is_file())
         self.assertEqual(window.stage_label.get_text(), "Done: 2 of 3 converted.")

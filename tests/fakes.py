@@ -119,7 +119,7 @@ def make_fake_tools(folder, python):
     FAKE_OWNER_ONLY=1 (the PDF has an owner password only: it opens without
     password, and like poppler, refuses any user password given),
     FAKE_TEXT_LAYER (JSON list: the text of each page in the PDF text layer;
-    FAKE_TEXT_LAYER_OCR=1 makes it an earlier OCR layer, « GlyphLessFont »),
+    FAKE_TEXT_LAYER_OCR=1 makes it an earlier OCR layer, “GlyphLessFont”),
     FAKE_SCANNED_PAGES (JSON list of the pages that are a full-page image,
     for pdfimages; default: every page without FAKE_TEXT_LAYER, none with it),
     FAKE_MISSPELLED (JSON list of words unknown to the fake enchant-2),
@@ -127,13 +127,13 @@ def make_fake_tools(folder, python):
     FAKE_PAGE_TEXTS (JSON list: the lines recognised on each page; a missing
     page has no text), FAKE_PADDLE_SLEEP (seconds per page in PaddleOCR),
     FAKE_PADDLE_ARGS (file where the PaddleOCR settings are written),
-    FAKE_ORIENTATION (« wrong » or « right »: the page orientation classifier
+    FAKE_ORIENTATION (“wrong” or “right”: the page orientation classifier
     turns the pages by 180°, wrongly or rightly), FAKE_PREDICT_LOG (file where
     each call of PaddleOCR's predict adds a line: image, orientation
     classifier, image size).
     The fake PaddleOCR lays the lines out on an A4 page at 300 DPI: one line
     every 90 px from the top, 20 px per character, except page numbers and
-    classification references (« C2-Standard-C2-02 »), put in the footer.
+    classification references (“C2-Standard-C2-02”), put in the footer.
     Like the real Paddle, it replaces the SIGTERM handler when it is imported
     and fails if it is called from a thread other than the one that created it.
     Returns ``(bin_dir, python_path_dir)``.
@@ -259,7 +259,7 @@ class PaddleOCR:
         page = int(re.search(r'page-(\\d+)', path).group(1))
         lines = self.texts[page - 1] if page <= len(self.texts) else []
         # FAKE_ORIENTATION: the classifier turns the page by 180°, wrongly
-        # (« wrong »: the page is upright) or rightly (« right »)
+        # (“wrong”: the page is upright) or rightly (“right”)
         turned = os.environ.get('FAKE_ORIENTATION') and use_doc_orientation_classify is not False
         upside_down = os.environ.get('FAKE_ORIENTATION') == ('wrong' if turned else 'right')
         if upside_down:

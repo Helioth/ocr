@@ -51,7 +51,7 @@ def main():
             if inks is not None:
                 raw["ink"] = inks
             (target / page.name).write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
-            print(f"{folder.name} {page.name}: {'encre mesurée' if inks else 'sans mesure'}", flush=True)
+            print(f"{folder.name} {page.name}: {'ink measured' if inks else 'no measure'}", flush=True)
         if (folder / "done").exists():
             (target / "done").write_text("")
 

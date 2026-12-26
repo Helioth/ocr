@@ -1,7 +1,7 @@
 """Text metrics for the OCR bench (standard library only).
 
 Written for the audit of OCR 1.0.6; 1.1.0 adds ``strip_page_markers`` (the
-« === Page n/m === » lines of the tool are not part of the documents).
+“=== Page n/m ===” lines of the tool are not part of the documents).
 
 CER / WER: Levenshtein distance (bit-parallel, Myers/Hyyrö) on normalised text,
 divided by the reference length.  Normalisation is lenient on typography only:
@@ -15,12 +15,12 @@ Other measures:
   brk_recall   fraction of reference unit boundaries (heading / paragraph / list item /
                table row) where the output has a line break
   brk_prec     fraction of output line breaks that fall on a reference unit boundary
-               (1.1.1: a break is judged next to an aligned word, so a lost « ; » or
-               « : » at the end of a line no longer makes a right break count as wrong;
+               (1.1.1: a break is judged next to an aligned word, so a lost “;” or
+               “:” at the end of a line no longer makes a right break count as wrong;
                see ``breaks_found``)
-  cut_words    « obli- gatoire »-like residues (letter, hyphen, space, lowercase letter)
+  cut_words    “obli- gatoire”-like residues (letter, hyphen, space, lowercase letter)
   hyphens_kept (1.1.2) words of the output with a hyphen whose joined form is a word of the
-               reference and whose hyphenated form is not (« seule-ment » for « seulement »):
+               reference and whose hyphenated form is not (“seule-ment” for “seulement”):
                a line-end hyphen kept by mistake
   footers      footer / page-number lines left in the output
 """
@@ -139,8 +139,8 @@ def breaks_found(source, other, mapping):
     aligns source word indexes to other word indexes.  A break after source
     word i is judged when word i or word i + 1 is aligned: it is found when
     ``other`` breaks between the aligned neighbours (at most BREAK_WINDOW words
-    apart).  A word lost or misread at the end of a line (« 2026 : » read
-    « 2026 », « 1) » read « 1). ») therefore does not turn a right break into a
+    apart).  A word lost or misread at the end of a line (“2026 :” read
+    “2026”, “1)” read “1).”) therefore does not turn a right break into a
     wrong one, as it did up to 1.1.0, where only breaks on two equal words
     were judged.
     """

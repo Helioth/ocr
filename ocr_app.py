@@ -501,7 +501,7 @@ class OcrWindow(Gtk.Window):
         return self.format_combo.get_active_id() == "md"
 
     def output_folder(self):
-        """Chosen output folder, or None for « next to each document »."""
+        """Chosen output folder, or None for “next to each document”."""
         if self.folder_radio.get_active():
             name = self.output_folder_button.get_filename()
             return Path(name) if name else None

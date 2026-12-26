@@ -21,14 +21,14 @@ This module turns them into readable text:
    German or a list of names stays.  The removed lines are kept, with their
    cause, for the journal.
 4. **Running headers and footers.**  Lines in the top or bottom band of the
-   page that are a page number (« - 3 - », « Page 3 sur 8 », « 3/8 », or
-   « 3 » when the numbers follow the pages), a classification reference
-   (« C2-Standard-C2-02 »), a combination of both, or that repeat at the
+   page that are a page number (“- 3 -”, “Page 3 sur 8”, “3/8”, or
+   “3” when the numbers follow the pages), a classification reference
+   (“C2-Standard-C2-02”), a combination of both, or that repeat at the
    same place on most pages are removed.  On a one-page document, a line
    apart at the edge whose last (or first) cell is the page number and
    whose rest looks like a running title (a spaced dash or a year) is
    removed too.  A row of figures, a year alone, footnotes that differ by
-   their numbers, or the last line of a form (« Annexes  1 ») stay (see
+   their numbers, or the last line of a form (“Annexes  1”) stay (see
    remove_furniture).
 5. **Regions and columns** by recursive XY-cut: the page is cut along the
    widest blank band; a vertical cut is made only between two real text
@@ -45,8 +45,8 @@ This module turns them into readable text:
    left margin (the nearest lines), so that a page left slightly askew
    does not seem indented at its bottom.
 7. **Joining.**  The lines of a paragraph are joined; a word cut at the end
-   of a line (« collabo- / rateurs ») is glued back when the dictionaries
-   know the whole word, a real compound keeps its hyphen (« week-end »).
+   of a line (“collabo- / rateurs”) is glued back when the dictionaries
+   know the whole word, a real compound keeps its hyphen (“week-end”).
 
 The thresholds are named constants at the top of the module, each with the
 unit it is measured in and, where it was set on the bench, the measure
@@ -61,8 +61,8 @@ import re
 import statistics
 
 # ---------------------------------------------------------------------------
-# Tunable constants.  Units: « lines » are line heights (of the line
-# concerned, or the median of the page), « chars » are character widths of
+# Tunable constants.  Units: “lines” are line heights (of the line
+# concerned, or the median of the page), “chars” are character widths of
 # the line, shares are of the text width or of the page.  Measured on the
 # synthetic bench (bench/README.md) unless stated otherwise.
 # ---------------------------------------------------------------------------
@@ -74,7 +74,7 @@ LOW_SCORE_SHORT = 0.50      # ... and short boxes (SHORT_BOX_CHARS or fewer) bel
 SHORT_BOX_CHARS = 3
 SPECK_MAX_CHARS = 2         # a speck read as signs: one or two characters
 TINY_HEIGHT = 0.45          # lines: a speck box is lower than this × the median height...
-TINY_MAX_SCORE = 0.95       # ... and read below this score (a real « 1 » or « a » is read at 0.99)
+TINY_MAX_SCORE = 0.95       # ... and read below this score (a real “1” or “a” is read at 0.99)
 MIN_EXTENT = 1.0            # pixels: floor of a size, so that nothing is divided by zero
 
 # Skew (page_skew)
@@ -128,7 +128,7 @@ LOCAL_MARGIN_LINES = 6      # lines before and after a line that give its left m
 # Headings (_mark_headings)
 HEADING_MAX_WORDS = 14      # a longer block is not a heading
 HEADING_MAX_LINES = 2
-NUMBERED_HEADING_MAX_WORDS = 12  # « 1. Objet » longer than this is a list item
+NUMBERED_HEADING_MAX_WORDS = 12  # “1. Objet” longer than this is a list item
 LONE_HEADING_MAX_WORDS = 8  # a short line alone before a list, a table or a paragraph
 HEADING_SIZE = 1.25         # lines: text this much larger than the median is a heading...
 TITLE_SIZE = 1.4            # ... and from this size a level 1 title
@@ -140,8 +140,8 @@ NUMBER_AREA_RIGHT_CHARS = 5  # ... and ends this far right of them
 NUMBER_AREA_MARGIN = 0.2    # lines: margin above and below the area
 
 # French spacing (french_spacing)
-FRENCH_SPACING_MIN = 3      # spaced « ; : ! ? » that make a French text...
-FRENCH_PERCENT_MIN = 2      # ... spaced « % »...
+FRENCH_SPACING_MIN = 3      # spaced “; : ! ?” that make a French text...
+FRENCH_PERCENT_MIN = 2      # ... spaced “%”...
 FRENCH_SPACING_RATIO = 2    # ... and as many times more spaced signs than tight ones
 
 # Page reliability
@@ -153,23 +153,23 @@ GARBLED_KNOWN_SHARE = 0.25  # ... whose words known to the dictionaries make les
 WELL_READ_SCORE = 0.90      # the boxes read from this score give the ink of the text of the page
 LIGHT_INK = 0.5             # a box whose ink is lighter than this × that of the page: the back of the sheet
                             # (measured: 0.15 to 0.37 for the back; 0.61 and more for the front, 0.92 but for one box)...
-PRINTED_NAME_SHARE = 0.5    # ... unless this share of its words are words with a capital (« Obere Gasse »,
-                            # « Sehr geehrte Damen »), or it holds a plausible number and no word mixing letters
+PRINTED_NAME_SHARE = 0.5    # ... unless this share of its words are words with a capital (“Obere Gasse”,
+                            # “Sehr geehrte Damen”), or it holds a plausible number and no word mixing letters
                             # and digits: a line printed in grey (a letterhead), not the back seen in mirror
 GARBLED_MIN_WORDS = 2       # without ink measure: a box of fewer words stays (a name read with difficulty)
-GARBLED_MIXED_SHARE = 0.5   # ... and at least this share of its words mix letters and digits (« 29nnoz19q »)
+GARBLED_MIXED_SHARE = 0.5   # ... and at least this share of its words mix letters and digits (“29nnoz19q”)
 
 _CJK = re.compile(r"[\u2e80-\u2fff\u3000-\u303f\u3040-\u30ff\u3100-\u31ff\u3400-\u4dbf\u4e00-\u9fff"
                   r"\ua000-\ua4cf\uac00-\ud7af\uf900-\ufaff]")
 _FULLWIDTH = re.compile(r"[\uff01-\uff5e]")
 _SPACES = re.compile(r"[ \t\u00a0\u2000-\u200b\u202f\u205f\u3000]+")
 
-# List markers at the start of a line: bullets, dashes, « a) », « (b) », « 1) », « 1. », « iv) ».
+# List markers at the start of a line: bullets, dashes, “a)”, “(b)”, “1)”, “1.”, “iv)”.
 MARKER = re.compile(
     r"^(?:[•·▪◦●■□○‣⁃►▶➢✓✔\-–—*+]"
     r"|\(?[a-zA-Z]\)|\(?\d{1,2}\)|\d{1,2}\.(?!\d)|\(?[ivxIVX]{1,4}\))(?=\s|$)")
 _BULLET_GLYPHS = "•·▪◦●■□○‣⁃►▶➢✓✔*+"
-# Numbered headings: « 1. Objet », « 3.1 Envoi », « 2.4.1 Délais », « A. Annexe ».
+# Numbered headings: “1. Objet”, “3.1 Envoi”, “2.4.1 Délais”, “A. Annexe”.
 _NUMBERED_HEADING = re.compile(r"^(?:\d{1,2}(?:\.\d{1,2}){0,3}\.?|[A-Z]\.)\s+\S")
 _NUMBERED_ITEM = re.compile(r"^\d{1,2}\.(?!\d)")
 _KEY_VALUE = re.compile(r"^[^\W\d_][^:]{0,30}\s?:\s")
@@ -179,8 +179,8 @@ PAGE_NUMBER = re.compile(
     r"(?:(?:page|p\.|pag\.|seite|s\.)\s*)?[-–—(\[]?\s*\d{1,4}\s*"
     r"(?:(?:/|sur|of|de|von|\|)\s*\d{1,4})?\s*[-–—)\]]?",
     re.IGNORECASE)
-# Classification reference: Cn + any textual label + Cn + 02 (« C2-Standard-C2-02 »,
-# « C1 Confidential C1 02 »).  Same pattern as the script V5.
+# Classification reference: Cn + any textual label + Cn + 02 (“C2-Standard-C2-02”,
+# “C1 Confidential C1 02”).  Same pattern as the script V5.
 CLASSIFICATION = re.compile(
     r"^\s*C\s*([1-9])[\s\-–—:|]*"
     r"(?=[A-Za-zÀ-ÖØ-öø-ÿ])"
@@ -223,10 +223,10 @@ class Item:
 
 
 _DOUBLED_DOT = re.compile(r"^(\d{1,3})\.\.(?=\s|$)")
-# A French article, « à » / « de » and their contractions, or « et », is
+# A French article, “à” / “de” and their contractions, or “et”, is
 # always followed by a word: a full stop just after one is a speck.  Not in
-# an address (« jean.de.la », « de.wikipedia.org », a mail) nor after a
-# hyphen (« Prenez-les. ») or an apostrophe.
+# an address (“jean.de.la”, “de.wikipedia.org”, a mail) nor after a
+# hyphen (“Prenez-les.”) or an apostrophe.
 _SPECK_AFTER_WORD = re.compile(r"(?<![\w'’.\-@/])(à|au|aux|de|des|du|la|le|les|et)\.(?!\.)(\s*)(?=(\S*))")
 _ADDRESS = re.compile(r"[@/]|\.[a-z]{2,}")
 
@@ -241,12 +241,12 @@ def _drop_speck_dot(match):
 def clean_box_text(text):
     """Text of a box without impossible characters and with single spaces.
 
-    Full-width signs become ASCII; « 一 » (CJK « one », the shape of a dash)
-    becomes « – »; other CJK characters are removed: the recogniser is
+    Full-width signs become ASCII; “一” (CJK “one”, the shape of a dash)
+    becomes “–”; other CJK characters are removed: the recogniser is
     multilingual and reads specks of a bad scan as ideographs.  A list
-    number read with a speck as a second dot (« 7.. ») gets one dot, and a
+    number read with a speck as a second dot (“7..”) gets one dot, and a
     speck read as a full stop just after an article or a preposition
-    (« de.M. », « la. liste ») is removed.
+    (“de.M.”, “la. liste”) is removed.
     """
     text = _FULLWIDTH.sub(lambda m: chr(ord(m.group()) - 0xFEE0), str(text))
     text = text.replace("一", "–").replace("\u3000", " ")
@@ -384,7 +384,7 @@ def analyse_boxes(raw):
 def reading_weight(raw):
     """Letters read with confidence in a raw page: the sum, over the boxes
     read with a score of at least MIN_SCORE, of their letters times their
-    score.  Digits do not count: « 2026 » or « 344 » are read the same way
+    score.  Digits do not count: “2026” or “344” are read the same way
     up or down.  A page read upside down gives few letters, with low scores."""
     weight = 0
     for text, score in zip(raw.get("texts") or [], raw.get("scores") or []):
@@ -475,9 +475,9 @@ def is_classification(text):
 
 
 def is_furniture_text(text):
-    """A page number, a classification reference, or both (« C2-Standard-C2-02 Page 1 sur 2 »).
+    """A page number, a classification reference, or both (“C2-Standard-C2-02 Page 1 sur 2”).
 
-    Two numbers side by side (« 2024 352 ») are not: a row of figures.
+    Two numbers side by side (“2024 352”) are not: a row of figures.
     """
     text = text.strip()
     if not text or len(text) > MAX_FURNITURE_CHARS:
@@ -495,8 +495,8 @@ def is_furniture_text(text):
 
 _BARE_NUMBER = re.compile(r"\d{1,4}")
 _DIGITS = re.compile(r"\d+")
-_NUMBERS = re.compile(r"(?<![^\W_])\d+(?![^\W_])")   # numbers alone, not « C1 » or « 2O25 »
-MAX_BARE_PAGE_NUMBER = 999   # a bare number above (« 2026 ») is a page number only if it follows the pages
+_NUMBERS = re.compile(r"(?<![^\W_])\d+(?![^\W_])")   # numbers alone, not “C1” or “2O25”
+MAX_BARE_PAGE_NUMBER = 999   # a bare number above (“2026”) is a page number only if it follows the pages
 
 
 def _furniture_key(text):
@@ -541,10 +541,10 @@ def _same_running_line(a, b, page_gap, page_count):
     """Two band lines of different pages are the same running header or footer.
 
     Their texts must be alike (numbers aside) and their numbers equal, but
-    one: a number that follows the pages (« Rapport 2025 – 3 » / « – 4 »),
-    a number more or less (the OCR glued « Page1 »), or, on documents of 3
+    one: a number that follows the pages (“Rapport 2025 – 3” / “– 4”),
+    a number more or less (the OCR glued “Page1”), or, on documents of 3
     pages or more, any one number misread.  Two numbers that change
-    (« 1 Voir l'annexe 2 » / « 2 Voir l'annexe 3 », footnotes) make
+    (“1 Voir l'annexe 2” / “2 Voir l'annexe 3”, footnotes) make
     different lines.  Returns None (different), "same" or "numbered".
     """
     if difflib.SequenceMatcher(None, _furniture_key(a), _furniture_key(b)).ratio() < RUNNING_SIMILARITY:
@@ -566,8 +566,8 @@ def _same_running_line(a, b, page_gap, page_count):
     return "same" if len(old) + len(new) == 1 or page_count >= MISREAD_NUMBER_MIN_PAGES else None
 
 
-# A page number « n/m » (« 2/2 », « Page 2 sur 3 ») at either end of a line,
-# and what the OCR may make of it on another page (« 172 », « 1l2 », « 1|2 »).
+# A page number “n/m” (“2/2”, “Page 2 sur 3”) at either end of a line,
+# and what the OCR may make of it on another page (“172”, “1l2”, “1|2”).
 _PAGE_OF_END = re.compile(r"(?:^\s*(?:(?:page|p\.|seite|s\.)\s*)?\d{1,4}\s*(?:/|sur|of|de|von)\s*\d{1,4}\s+"
                           r"|\s+(?:(?:page|p\.|seite|s\.)\s*)?\d{1,4}\s*(?:/|sur|of|de|von)\s*\d{1,4}\s*$)",
                           re.IGNORECASE)
@@ -577,8 +577,8 @@ _NUMBER_LIKE_END = re.compile(r"(?:^\s*(?:(?:page|p\.|seite|s\.)\s*)?[\dIl|/]{1,
 
 def _same_but_page_number(a, b):
     """Two band lines that are the same running text with a page number
-    « n/m » at the same end, misread on one of the pages (« … 2025 2/2 » /
-    « … 2025 172 », the slash read as a 7): the texts without that end must
+    “n/m” at the same end, misread on one of the pages (“… 2025 2/2” /
+    “… 2025 172”, the slash read as a 7): the texts without that end must
     be the same, numbers included."""
     for page_of, other in ((a, b), (b, a)):
         for found in _PAGE_OF_END.finditer(page_of):
@@ -594,7 +594,7 @@ def _same_but_page_number(a, b):
 
 
 # What a running title holds and a line of data does not: a spaced dash or
-# bar between its parts (« Journal – janvier »), or a year.
+# bar between its parts (“Journal – janvier”), or a year.
 _RUNNING_TITLE_MARK = re.compile(r"\s[–—|·•-]\s|(?<!\d)(?:19|20)\d\d(?!\d)")
 _FIGURES_ONLY = re.compile(r"[\d\s.,'’%-]+")
 
@@ -602,12 +602,12 @@ _FIGURES_ONLY = re.compile(r"[\d\s.,'’%-]+")
 def _numbered_edge_line(line, band, index, band_lines, page):
     """A line apart at the edge of the page whose first or last cell, set
     apart, is the number of the page (``index`` + 1): a running header or
-    footer even on a single page (« L'Écho de la Vallée – janvier 2027   1 »).
+    footer even on a single page (“L'Écho de la Vallée – janvier 2027   1”).
 
     The rest of the line must look like a running title: a spaced dash or a
-    year (_RUNNING_TITLE_MARK), no « : » and no cell of figures.  The last
-    line of a form or a table whose last cell is 1 stays (« Annexes  1 »,
-    « Total  12  1 », « Signature :  1 »)."""
+    year (_RUNNING_TITLE_MARK), no “:” and no cell of figures.  The last
+    line of a form or a table whose last cell is 1 stays (“Annexes  1”,
+    “Total  12  1”, “Signature :  1”)."""
     cells = [c.strip() for c in line.cell_texts()]
     if len(cells) < 2 or len(_furniture_key(line.text)) < DISTINCT_MIN_CHARS:
         return False
@@ -628,10 +628,10 @@ def remove_furniture(pages):
     Only lines of the top and bottom bands are candidates.  A line is removed
     when it is:
 
-    - a page number in an explicit form (« - 3 - », « Page 3 sur 8 »,
-      « 3/8 », « p. 3 »), a classification reference, or both (with, next
+    - a page number in an explicit form (“- 3 -”, “Page 3 sur 8”,
+      “3/8”, “p. 3”), a classification reference, or both (with, next
       to the reference, at most one number and specks of 1 or 2 signs);
-    - a bare number (« 3 ») that follows the page index (its difference with
+    - a bare number (“3”) that follows the page index (its difference with
       the page index is the same on at least two pages), or, when no page
       confirms a numbering, a number up to MAX_BARE_PAGE_NUMBER alone on the
       line closest to the page edge (one-page document);
@@ -639,15 +639,15 @@ def remove_furniture(pages):
       at least two pages and on at least half of the pages
       (_same_running_line); a line whose only change is a number that
       follows the pages must also be the closest to the page edge on both
-      pages (a footnote « 1 Ibid. » above the footer stays); a page number
-      « n/m » misread on one page (« 172 » for « 1/2 ») does not prevent
+      pages (a footnote “1 Ibid.” above the footer stays); a page number
+      “n/m” misread on one page (“172” for “1/2”) does not prevent
       the match (_same_but_page_number);
     - a line apart at the edge of the page whose first or last cell is the
       number of the page and whose rest looks like a running title (a
       spaced dash or a year), even on a one-page document
       (_numbered_edge_line).
 
-    A row of figures (« 2024  352  298 ») or a year alone (« 2026 ») is never
+    A row of figures (“2024  352  298”) or a year alone (“2026”) is never
     taken for a page number.  Removed lines are kept, as ``(text, kind)``
     with kind "number" or "running", in ``page.furniture_lines`` and their
     texts in ``page.furniture``.
@@ -784,7 +784,7 @@ def _side_by_side(left, right, text_width):
     """Two text columns, or a narrow side column (NARROW_COLUMN_MIN_WIDTH to
     COLUMN_MIN_WIDTH of the text width) beside a column, whose lines run on
     as sentences (at least two lines continue the one above: lower-case
-    start, no final punctuation above).  A table « Clé ⇥ valeur », whose
+    start, no final punctuation above).  A table “Clé ⇥ valeur”, whose
     labels do not run on, stays a table."""
     wide_left, wide_right = _is_column(left, text_width), _is_column(right, text_width)
     if wide_left and wide_right:
@@ -864,7 +864,7 @@ class Block:
 
 def _is_table_row(line):
     """Two cells or more, unless the line is a list item whose marker stands
-    apart from its text (« 1.      Le locataire… »: a hanging list)."""
+    apart from its text (“1.      Le locataire…”: a hanging list)."""
     if len(line.cells) == 2:
         first = " ".join(i.text for i in line.cells[0]).strip()
         marker = MARKER.match(first)
@@ -893,7 +893,7 @@ def _first_word(text):
 
 
 # Words after which a sentence cannot end: a line that ends with one of them
-# goes on in the next line (« … une installation datant de / 1974 et … »).
+# goes on in the next line (“… une installation datant de / 1974 et …”).
 _CONTINUING_WORDS = frozenset("""
     à au aux avec chez contre dans de des du dès en entre et la le les leur leurs mais ni ou par parmi
     pour sans selon sous sur vers un une ce cet cette ces son sa ses mon ma mes notre nos votre vos que
@@ -907,9 +907,9 @@ def _goes_on(line, following):
     """The sentence obviously goes on from ``line`` to ``following``.
 
     Never after a punctuation that may end a sentence or a list item
-    (« . ! ? … » ) : ; »).  Otherwise true when ``following`` starts with a
+    (“. ! ? …” ) : ;”).  Otherwise true when ``following`` starts with a
     lower-case letter, or when ``line`` ends with an apostrophe or a word
-    after which a sentence cannot end (« de », « et », « la »…).
+    after which a sentence cannot end (“de”, “et”, “la”…).
     """
     end = line.text.rstrip()
     if not end or end[-1] in _SENTENCE_END + ":;":
@@ -932,22 +932,22 @@ def _ended_on_purpose(line, following, right_edge, margins=None):
 
     ``margins`` are the left margins near ``line`` and ``following``
     (_local_margins).  Two lines that both start right of their margin are
-    list items whose « – » or « • » the scan lost, or the lines of one such
-    item: the plain test separates the items even when a lost « ; » makes
-    the sentence seem to go on, and an item that ends with « ; » ends there.
-    A line that ends with « : » and an indented line start such a list.
+    list items whose “–” or “•” the scan lost, or the lines of one such
+    item: the plain test separates the items even when a lost “;” makes
+    the sentence seem to go on, and an item that ends with “;” ends there.
+    A line that ends with “:” and an indented line start such a list.
     """
     if re.search(r"[^\W\d_][-‐\u00ad]$", line.text):
         return False  # a word cut at the line end
     in_list = margins is not None and all(
         one.x1 - margin > INDENT_CHARS * one.char_width for one, margin in zip((line, following), margins))
     if in_list and line.text.rstrip().endswith(";"):
-        return True  # « ; » ends the items of a list
+        return True  # “;” ends the items of a list
     if line.text.rstrip().endswith(":") and _indented(following, line):
-        return True  # « … les points suivants : » and an indented list
+        return True  # “… les points suivants :” and an indented list
     if _goes_on(line, following) and not _indented(following, line) and not in_list:
-        # The estimated width of a word may be off by a third (« 1974 »,
-        # « Montagnier »); a list whose markers the scan lost (short lines
+        # The estimated width of a word may be off by a third (“1974”,
+        # “Montagnier”); a list whose markers the scan lost (short lines
         # starting with a lower-case letter) leaves far more room.  A line
         # indented from the previous one starts such a list, or a
         # paragraph: plain test.
@@ -962,16 +962,16 @@ def _sentence_ended(line):
 def _opens_indented_lines(line, following):
     """A sentence ends at the end of ``line`` and ``following`` starts further
     right: a paragraph indented on its first line, or the first item of a
-    list whose « – » the scan lost (« … notre travail. » / « l'attestation
-    du troisième pilier ; »).  Not inside an item that starts with its marker
-    (« 1. Le locataire… 8 h. » / « Il rend… », under the text of the item)."""
+    list whose “–” the scan lost (“… notre travail.” / “l'attestation
+    du troisième pilier ;”).  Not inside an item that starts with its marker
+    (“1. Le locataire… 8 h.” / “Il rend…”, under the text of the item)."""
     return _sentence_ended(line) and _indented(following, line) and MARKER.match(line.text) is None
 
 
 def _closes_hanging_item(before, line, following):
     """``line`` ends a sentence of an item whose lines hang under its text
-    (« c) une solution mixte, » / « … de chauffage. »), and ``following``
-    is back at the margin (« La variante a) présente… »): the item ends.
+    (“c) une solution mixte,” / “… de chauffage.”), and ``following``
+    is back at the margin (“La variante a) présente…”): the item ends.
     ``before``, the line above ``line``, is the marker line of the item or
     hangs like ``line``: the first line of a paragraph indented on its first
     line is not an item."""
@@ -985,7 +985,7 @@ def _leaves_hanging_list(hanging, previous, line):
     """``previous`` is a one-line item (its marker starts it) of a list whose
     items hang under their text (``hanging``: seen on an item above), and
     ``line``, back at the margin of the markers, is no item: the list ends
-    (« c) une solution mixte… de chauffage. » / « La variante a) présente… »).
+    (“c) une solution mixte… de chauffage.” / “La variante a) présente…”).
     The sentence of the item must end, or ``line`` start with a capital."""
     return (hanging and MARKER.match(previous.text) is not None and MARKER.match(line.text) is None
             and abs(line.x1 - previous.x1) <= INDENT_CHARS * line.char_width
@@ -1055,7 +1055,7 @@ def split_blocks(lines, pitch, left_edge, right_edge, text_left, text_width, med
             current.append(line)
             continue
         # Indented far into its own region (column), not into the page: the
-        # lines of a narrow column on the right are not « floating ».
+        # lines of a narrow column on the right are not “floating”.
         floating = (previous.x1 - left_edge > FLOATING_INDENT * region_width
                     and line.x1 - left_edge > FLOATING_INDENT * region_width
                     and previous.x2 < right_edge - FULL_LINE_SLACK * line.char_width)
@@ -1080,8 +1080,8 @@ _HYPHEN_BEFORE_CAPITAL = re.compile(r"[^\W\d_][-‐]$")
 
 def _line_end_pair(text, following):
     """``(head, tail, hyphenated)`` when ``text`` ends with a word that may
-    continue on the next line (« collabo- » / « rateurs », or « exté » /
-    « rieurs » when the scan lost the hyphen), else None."""
+    continue on the next line (“collabo-” / “rateurs”, or “exté” /
+    “rieurs” when the scan lost the hyphen), else None."""
     end = _LINE_END_WORD.search(text)
     start = _LINE_START_WORD.match(following)
     if not end or not start or not following[0].islower() or text.endswith(" -"):
@@ -1093,13 +1093,13 @@ def _join_lines(lines, known):
     """Text of a paragraph: lines joined, words cut at a line end glued back.
 
     ``known(head, tail, hyphenated)`` gives the verdict of the dictionaries:
-    "joined" (« collaborateurs »), "compound" (« week-end », the hyphen
+    "joined" (“collaborateurs”), "compound" (“week-end”, the hyphen
     stays) or None (unknown either way).  A hyphenated cut is glued without
     its hyphen when the dictionaries are unavailable (``known`` is None),
     and keeps its hyphen, without the space, when neither form is known.
-    A cut whose hyphen the scan lost (« exté » / « rieurs ») is glued only
+    A cut whose hyphen the scan lost (“exté” / “rieurs”) is glued only
     when the dictionaries know the joined word but not its first piece.
-    Before a capital (« Jean- » / « Pierre »), the hyphen stays, without
+    Before a capital (“Jean-” / “Pierre”), the hyphen stays, without
     the space: compound names are not glued.
     """
     text = lines[0].text
@@ -1115,7 +1115,7 @@ def _join_lines(lines, known):
         elif pair and verdict == "joined":
             text = text + following
         elif not pair and _HYPHEN_BEFORE_CAPITAL.search(text) and following[:1].isupper():
-            text = text + following  # « Jean-/Pierre », « Saint-/Gall »: hyphen kept, no space
+            text = text + following  # “Jean-/Pierre”, “Saint-/Gall”: hyphen kept, no space
         else:
             text = text + " " + following
     return text
@@ -1153,11 +1153,11 @@ def line_end_verdicts(pairs, known_words):
     dictionaries know, or None when the check failed; with a ``french_only``
     option, it can also tell the words of the French dictionary alone.
 
-    A hyphenated cut (« seule- » / « ment ») is glued when the joined word is
+    A hyphenated cut (“seule-” / “ment”) is glued when the joined word is
     French: the dictionaries accept any two words joined by a hyphen
-    (« seule-ment », « forte-ment »), so the hyphenated form proves nothing
+    (“seule-ment”, “forte-ment”), so the hyphenated form proves nothing
     then.  It keeps its hyphen when only the hyphenated form is known
-    (« porte-parole », « rendez-vous »: « rendezvous » is English), and is
+    (“porte-parole”, “rendez-vous”: “rendezvous” is English), and is
     glued when only the joined form is known.
     """
     words = set()
@@ -1185,7 +1185,7 @@ def _mark_headings(blocks, median_height):
     for k, block in enumerate(blocks):
         following = blocks[k + 1] if k + 1 < len(blocks) else None
         if block.kind == "item":
-            # « 1. Objet » is a numbered heading, not a list item, when it is
+            # “1. Objet” is a numbered heading, not a list item, when it is
             # followed by something else than the next item of the same list.
             words = block.text.split()
             previous = blocks[k - 1] if k else None
@@ -1225,8 +1225,8 @@ _CUT_AT_END = re.compile(r"[^\W\d_][-‐\u00ad]$")
 
 def _drop_speck_bullets(page, lines, right_edge):
     """Lines without the specks read as a bullet at the start of a line
-    that goes on from the line above (« Plusieurs instal- » / « • lations
-    arrivent… »): a bullet followed by a lower-case letter, after a line
+    that goes on from the line above (“Plusieurs instal-” / “• lations
+    arrivent…”): a bullet followed by a lower-case letter, after a line
     that ends with a word cut at the line end, or after a full line of
     text (no marker, no final sign, the next word would not have fitted)
     when the next line is no item either (a list has several).  A bullet
@@ -1237,10 +1237,10 @@ def _drop_speck_bullets(page, lines, right_edge):
         last = k + 1 == len(lines) or MARKER.match(lines[k + 1].text) is None
         found = _LEADING_BULLET.match(first.text)
         if found and (found.end() < len(first.text) or len(line.items) > 1):
-            if found.end() < len(first.text):  # « • lations »: the box without its bullet
+            if found.end() < len(first.text):  # “• lations”: the box without its bullet
                 kept = Item(first.text[found.end():], first.score, first.x1, first.y1, first.x2, first.y2, first.ink)
                 stripped = Line([kept] + line.items[1:])
-            else:  # « • » alone in its box
+            else:  # “•” alone in its box
                 kept, stripped = None, Line(line.items[1:])
             goes_on = stripped.text[:1].islower() and (
                 _CUT_AT_END.search(previous.text) is not None
@@ -1305,7 +1305,7 @@ _WORD_TOKEN = re.compile(r"[^\s]+")
 _LETTERS_ONLY = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
 _MIXED_TOKEN = re.compile(r"[^\W\d_]\d|\d[^\W\d_]")
 # A number that a line of the page would hold: a year, a postal code, a
-# date, an amount with its thousands separator (« 3960 », « 2023 », « 14.03.2026 »).
+# date, an amount with its thousands separator (“3960”, “2023”, “14.03.2026”).
 _PLAUSIBLE_NUMBER = re.compile(r"(?<![\w.,'’/-])(?:\d{4}|\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,3}(?:['’ ]\d{3})+)"
                                r"(?![\w'’/-]|[.,]\d)")
 
@@ -1318,10 +1318,10 @@ def _page_ink(page):
 
 
 def _name_shaped(word):
-    """A word written with a capital and then small letters (« Gasse »,
-    « Saas-Fee »): text read the right way round.  The back of a sheet,
+    """A word written with a capital and then small letters (“Gasse”,
+    “Saas-Fee”): text read the right way round.  The back of a sheet,
     read in mirror, gives small letters, capitals or digits in disorder
-    (« auolllad », « NONETNE », « 29nnoz19q »)."""
+    (“auolllad”, “NONETNE”, “29nnoz19q”)."""
     letters = word.replace("-", "")
     return len(letters) >= 2 and letters.isalpha() and word[0].isupper() and word[1:] == word[1:].lower()
 
@@ -1329,9 +1329,9 @@ def _name_shaped(word):
 def _looks_printed(text, words):
     """A pale line that is printed text all the same, in grey or in colour
     (a letterhead, a stamp): PRINTED_NAME_SHARE of its words have a capital
-    (« Gemeindeverwaltung Saas-Fee, Obere Gasse 9 »), or it holds a
-    plausible number and no word mixing letters and digits (« Route du
-    Simplon 12 · 3900 Brig · Tél. 027 923 45 67 »)."""
+    (“Gemeindeverwaltung Saas-Fee, Obere Gasse 9”), or it holds a
+    plausible number and no word mixing letters and digits (“Route du
+    Simplon 12 · 3900 Brig · Tél. 027 923 45 67”)."""
     if sum(1 for w in words if _name_shaped(w)) >= max(1, PRINTED_NAME_SHARE * len(words)):
         return True
     return bool(_PLAUSIBLE_NUMBER.search(text)) and not any(_MIXED_TOKEN.search(w) for w in words)
@@ -1345,7 +1345,7 @@ def _garbled_cause(item, words, page_ink):
       the back of the sheet seen through the paper;
     - "unreadable": without an ink measure, only a box that is plainly no
       text: GARBLED_MIN_WORDS words at least, GARBLED_MIXED_SHARE of them
-      mixing letters and digits (« a505 1uo9 e9tmo19.2 »), no number the
+      mixing letters and digits (“a505 1uo9 e9tmo19.2”), no number the
       page could hold (a postal code, a year, a date).
     A line in German, an address or a list of names, in black or in grey,
     has neither pale ink with mirrored words nor such a mixture.
@@ -1366,9 +1366,9 @@ def drop_garbled_boxes(pages, known_words):
     A candidate is read below GARBLED_SCORE, has a cause (_garbled_cause:
     pale ink, or plainly no text), and its words known to the dictionaries
     make less than GARBLED_KNOWN_SHARE of its letters (a word with a digit
-    inside, « 5b », is unknown; numbers alone do not count).  Such boxes are
+    inside, “5b”, is unknown; numbers alone do not count).  Such boxes are
     the back of the sheet seen through thin paper, read in mirror
-    (« 29nnoz19q 29b 39vs »), or specks read as signs.  A line of the page
+    (“29nnoz19q 29b 39vs”), or specks read as signs.  A line of the page
     in ordinary ink always stays, even badly read: dropped, it would lose
     the letters read right.  The removed boxes are kept in ``page.garbled``
     as ``(text, cause)``.  Needs the dictionaries."""
@@ -1443,8 +1443,8 @@ def _numbering_jumps(pages):
 def numbering_gaps(pages):
     """Numbers missing from a numbered list: ``[(page, [numbers])]``.
 
-    The numbers that start blocks (« 1. », « 2) »), in reading order over the
-    whole document: a jump of 2 or 3 (« 1. 2. 4. ») where the missing
+    The numbers that start blocks (“1.”, “2)”), in reading order over the
+    whole document: a jump of 2 or 3 (“1. 2. 4.”) where the missing
     numbers start no block anywhere is a number the OCR probably lost (a
     small isolated mark).  A list that starts again at 1 is a new list.
     """
@@ -1461,7 +1461,7 @@ def lost_number_areas(pages):
 
     Between the line of the number before and the line of the number after
     (from the top of the text when the number before is on another page),
-    and across the left edge of the numbers of the list (« 7. » is about
+    and across the left edge of the numbers of the list (“7.” is about
     three characters wide).
     """
     areas = []
@@ -1502,11 +1502,11 @@ _SPACED_PERCENT = re.compile(r"\d %")
 
 
 def french_spacing(texts):
-    """Spaces before « ; : ! ? % » restored where the OCR dropped them.
+    """Spaces before “; : ! ? %” restored where the OCR dropped them.
 
     Only for documents that put a space there themselves (French
     typography): at least 3 spaced signs and twice as many spaced as tight
-    ones.  An English text (« Note: ») is left alone.
+    ones.  An English text (“Note:”) is left alone.
     """
     whole = "\n".join(texts)
     spaced, tight = len(_SPACED_PUNCT.findall(whole)), len(_TIGHT_PUNCT.findall(whole))

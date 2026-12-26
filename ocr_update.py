@@ -48,7 +48,7 @@ def git(root, *args, timeout=30):
     if completed.returncode:
         detail = (completed.stderr or completed.stdout).strip()
         raise UpdateError(f"git {args[0]} failed: {detail or 'status ' + str(completed.returncode)}")
-    # rstrip only: the first column of « git status --porcelain » may be a space.
+    # rstrip only: the first column of “git status --porcelain” may be a space.
     return completed.stdout.rstrip()
 
 

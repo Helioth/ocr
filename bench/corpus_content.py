@@ -6,7 +6,7 @@ Block types:
   ("title", text) ("subtitle", text) ("h1", text) ("h2", text) ("p", text)
   ("meta", text)          one short left-aligned line (Date : ..., Réf. : ...)
   ("bullet", text)        list item with the document's bullet glyph
-  ("item", label, text)   « a) », « 1) » list item with hanging indent
+  ("item", label, text)   “a)”, “1)” list item with hanging indent
   ("table", rows, fracs)  first row = header; fracs = relative column widths
   ("cols", blocks)        two-column flow of p/h2 blocks
   ("sign", text)          right-aligned signature line
@@ -26,7 +26,7 @@ Added in OCR 1.1.2 (documents N, O):
 A document may set "justify": False (ragged right, the default of word processors).
 A table is ("table", rows, fracs) or ("table", rows, fracs, {"grid": False}) for a table
 without rules.  "header" works like "footer", at the top of the page (excluded from the truth).
-The character « = » marks an optional hyphenation point inside a word.
+The character “=” marks an optional hyphenation point inside a word.
 """
 
 DOC_A = {
@@ -401,8 +401,8 @@ DOC_M = {
 }
 
 # ---------------------------------------------------------------------------
-# OCR 1.1.2: an annual report set in EB Garamond (old-style figures: « 1 »
-# looks like a small « I », « 0 » like « o »), justified and hyphenated
+# OCR 1.1.2: an annual report set in EB Garamond (old-style figures: “1”
+# looks like a small “I”, “0” like “o”), justified and hyphenated
 # automatically, with lettered items whose lines hang under their text; a
 # newsletter with a narrow ragged agenda on the right and a list whose
 # dashes the scan loses, after a paragraph that ends with a full stop.

@@ -46,7 +46,7 @@ class InstallHintTest(unittest.TestCase):
 
 
 # Signs and words that only a French message would hold.
-FRENCH = re.compile(r"[«»àâçèêëîïôûùœÀÉÈÊ]|é|\b(le|la|les|des|une|du|dans|pour|avec|est|pas|fichier|aucune?)\b", re.IGNORECASE)
+FRENCH = re.compile(r"[«»àâçèêëîïôûùœÀÉÈÊ]|é|\b(de|le|la|les|des|une|du|dans|pour|avec|est|pas|fichier|aucune?)\b", re.IGNORECASE)
 
 
 def messages(module, skipped=()):

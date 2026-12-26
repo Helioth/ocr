@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Quick set of the bench (« jeu rapide »): five pages of the corpus.
+"""Quick set of the bench: five pages of the corpus.
 
 PaddleOCR takes 40 to 50 s a page on a CPU: the whole corpus (80 pages) is
 an hour.  These five pages hold the difficulties of the corpus, and are the
@@ -52,10 +52,10 @@ def make_quick_corpus(corpus, pages, target):
     for stem, page in pages:
         doc = stem.rsplit("_", 1)[0]
         if chosen.setdefault(doc, page) != page:
-            raise ValueError(f"{doc} : une seule page par document dans le jeu rapide ({chosen[doc]} et {page}).")
+            raise ValueError(f"{doc}: a single page per document in the quick set ({chosen[doc]} and {page}).")
         source = corpus / "pdf" / f"{stem}.pdf"
         if not source.is_file():
-            raise FileNotFoundError(f"{source} absent (bench/make_corpus.py).")
+            raise FileNotFoundError(f"{source} is missing (bench/make_corpus.py).")
         pdf = target / "pdf" / f"{stem}.pdf"
         pdf.unlink(missing_ok=True)
         subprocess.run(["pdfseparate", "-f", str(page), "-l", str(page), str(source), str(pdf)], check=True)
@@ -71,7 +71,7 @@ def add_arguments(parser):
     """--all and --set of collect_raw.py and run_tool.py."""
     parser.add_argument("--all", action="store_true",
                         help="whole corpus (--docs, --levels) instead of the quick set of five pages")
-    parser.add_argument("--set", help="pages of the quick set, « <pdf stem>:<page>,… » (default: QUICK_SET)")
+    parser.add_argument("--set", help="pages of the quick set, \"<pdf stem>:<page>,…\" (default: QUICK_SET)")
 
 
 def selected_pdfs(args, out):

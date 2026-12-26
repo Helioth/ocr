@@ -6,15 +6,15 @@ Run with the PaddleOCR venv Python (Pillow + OpenCV + numpy), from the bench fol
 
 Written for the audit of OCR 1.0.6 (documents A, B, C, levels propre to fort);
 OCR 1.1.0 added document D (letter: address block, table without rules, running
-header « n/m ») and the level « tourne » (document A scanned sideways, 90° and
+header “n/m”) and the level “tourne” (document A scanned sideways, 90° and
 270°, with a 4° skew); OCR 1.1.1 added documents K (ragged right text, narrow
 side column, photocopy), L (typewriter font, hanging numbered list) and M
 (footnotes, a year alone at the top, figures at the bottom of a page), at the
 levels propre, moyen and fort.  OCR 1.1.2 added documents N (annual report in EB
 Garamond: old-style figures, automatic hyphenation of justified text, a list
 whose lines hang under its labels) and O (newsletter: narrow ragged column on
-the right, a list whose dashes the scan loses), and the levels « extreme »
-(150 DPI, faded ink, 1 500 specks, JPEG 30) and « transparence » (show-through
+the right, a list whose dashes the scan loses), and the levels “extreme”
+(150 DPI, faded ink, 1 500 specks, JPEG 30) and “transparence” (show-through
 of the back side, JPEG 40).  The PDFs of A, B, C at the four original levels are
 made of page images byte-identical to the audit's
 (only the PDF dates differ).
@@ -143,7 +143,7 @@ def liang_points(word, left=2, right=3):
 def wrap(text, font, width, hyphenate):
     """Greedy line breaking; returns list of (words, hyphen_added).  With
     ``hyphenate`` == "auto", words are cut at their Liang points; otherwise
-    at the « = » marks of the text and at their own hyphens."""
+    at the “=” marks of the text and at their own hyphens."""
     words = french_nbsp(text).split(" ")
     space = measure(font, " ")
     lines, current, current_w = [], [], 0.0
@@ -495,17 +495,17 @@ LEVELS = {
                   sp=0.0015, bleed=0.12, jpeg=45, binarize=None),
     "fort": dict(dpi=150, skew=2.8, blur=1.0, bg=215, contrast=0.66, gradient=0.33, noise=12.0,
                  sp=0.004, bleed=0.18, jpeg=30, binarize=None),
-    # pages fed sideways into the scanner (OCR 1.1.0): « moyen » quality, 4° skew, 90° / 270°
+    # pages fed sideways into the scanner (OCR 1.1.0): “moyen” quality, 4° skew, 90° / 270°
     "tourne": dict(dpi=200, skew=4.0, blur=0.8, bg=226, contrast=0.78, gradient=0.22, noise=8.0,
                    sp=0.0015, bleed=0.12, jpeg=45, binarize=None, rotate_pages={1: 90, 2: 270}),
-    # OCR 1.1.2: worse than « fort » (faded ink, specks of a few pixels), and a
+    # OCR 1.1.2: worse than “fort” (faded ink, specks of a few pixels), and a
     # show-through of the back side through thin paper, JPEG 40
     "extreme": dict(dpi=150, skew=1.5, blur=1.2, bg=222, contrast=0.52, gradient=0.30, noise=14.0,
                     sp=0.004, bleed=0.15, jpeg=30, binarize=None, spots=1500),
     "transparence": dict(dpi=200, skew=1.0, blur=0.8, bg=232, contrast=0.80, gradient=0.20, noise=6.0,
                          sp=0.0, bleed=0.25, jpeg=40, binarize=None),
 }
-# Levels produced for some documents only (the documents of OCR 1.1.1 have no « léger » level).
+# Levels produced for some documents only (the documents of OCR 1.1.1 have no “léger” level).
 LEVEL_DOCS = {"tourne": {"A_directive"},
               "leger": {"A_directive", "B_proces_verbal", "C_note_interne", "D_lettre"},
               "extreme": {"A_directive", "D_lettre", "L_reglement", "N_rapport", "O_journal"},

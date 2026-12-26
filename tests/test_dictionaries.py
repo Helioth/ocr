@@ -1,9 +1,9 @@
 """Rules that depend on the dictionaries, with the real enchant dictionaries.
 
 The other tests give these rules small word lists: a rule may pass with
-them and fail with the real dictionaries (in 1.1.2, « etc. » lost its dot
+them and fail with the real dictionaries (in 1.1.2, “etc.” lost its dot
 because a second list of abbreviations replaced the first one, and the
-small list did not know « etc »).  These tests are skipped when enchant-2
+small list did not know “etc”).  These tests are skipped when enchant-2
 or the French dictionary is missing.
 """
 import sys
@@ -81,7 +81,7 @@ class RealDictionariesTest(unittest.TestCase):
         repairs = {"penșion": "pension", "přivé": "privé", "votrę": "votre", "nę": "ne",
                    "prófęssionnel": "professionnel", "clótures": "clôtures", "ębviron": "environ",
                    "dosșier": "dossier", "traducționș": "traductions", "natureļs": "naturels", "dóssiers": "dossiers",
-                   "oú": "où"}  # « ú »: an accent above read in the wrong direction (« ou » or « où »: « où »)
+                   "oú": "où"}  # “ú”: an accent above read in the wrong direction (“ou” or “où”: “où”)
         texts = [f"Nous avons noté le mot {wrong} dans ce passage." for wrong in repairs]
         self.assertEqual(ocr_core.repair_words(texts, self.known, set())[1], repairs)
 
@@ -91,8 +91,8 @@ class RealDictionariesTest(unittest.TestCase):
         self.assertEqual(ocr_core.repair_words(texts, self.known, set())[1], {})
 
     def test_foreign_names_stay_even_at_the_start_of_a_line(self):
-        # Without their signs, several are French words (« Bär » → « bar »,
-        # « Marín » → « marin », « Ţara » → « tara », « Hồ » → « ho »), and
+        # Without their signs, several are French words (“Bär” → “bar”,
+        # “Marín” → “marin”, “Ţara” → “tara”, “Hồ” → “ho”), and
         # a name starts many lines: lists, signatures, table cells.
         for frame in ("{}", "{} a signé le procès-verbal.", "Présents : {} Ana, Sion", "{}\tAmra\t1985",
                       "Le dossier de Mme {} est transmis.", "Signé : {}"):

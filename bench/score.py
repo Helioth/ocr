@@ -15,7 +15,7 @@ Two modes, standard library only (system Python):
 Columns: CER and WER (%), BoW-F1 (recognition, order-free), reading order,
 recall / precision of the line breaks at unit boundaries (headings,
 paragraphs, list items, table rows), footer lines left, seconds per page
-(« cache » where images came from the cache of the bench: then the seconds
+(“cache” where images came from the cache of the bench: then the seconds
 measure no reading, run.json or the raw pages say so with ``paddle_cache``).
 """
 
@@ -60,7 +60,7 @@ def heading_units():
 
 
 def markdown_headings(units, text, headings):
-    """(truth headings on the page, of which marked « # », « # » lines, of which true headings)."""
+    """(truth headings on the page, of which marked “#”, “#” lines, of which true headings)."""
     import difflib
     marked = [flat(line.lstrip("#").strip()) for line in text.splitlines() if line.startswith("#")]
 
@@ -116,7 +116,7 @@ def score_raw(root, truth, levels, docs, known, per_page, markdown, out_dir):
         times.setdefault(level, []).extend(None if (p.get("paddle_cache") or {}).get("hits") else p["seconds"]
                                            for p in pages if p.get("seconds"))
     if markdown:
-        print("| titres Markdown | niveau | titres du document | marqués « # » | lignes « # » | justes |")
+        print("| Markdown headings | level | headings of the document | marked “#” | “#” lines | right |")
         print("|---|---|---|---|---|---|")
         for level in levels:
             if level in heading_counts:
@@ -149,8 +149,8 @@ def score_delivered(root, truth, levels, docs):
 
 
 def print_table(title, rows, times, levels):
-    print(f"| {title} | niveau | unités | CER % | WER % | BoW-F1 % | ordre % | sauts R % | sauts P % "
-          "| pieds restants | traits d'union en trop | s/page |")
+    print(f"| {title} | level | units | CER % | WER % | BoW-F1 % | order % | breaks R % | breaks P % "
+          "| footers left | extra hyphens | s/page |")
     print("|---|---|---|---|---|---|---|---|---|---|---|---|")
     everything = []
     for level in levels + ["total"]:
@@ -161,7 +161,7 @@ def print_table(title, rows, times, levels):
             everything.extend(group)
         a = aggregate(group)
         t = times.get(level) if level != "total" else [x for lv in levels for x in times.get(lv, [])]
-        # « cache »: some images came from the cache of the bench, the seconds measure no reading
+        # “cache”: some images came from the cache of the bench, the seconds measure no reading
         speed = "cache" if t and None in t else f"{statistics.mean(t):.0f}" if t else "–"
         print(f"| | {level} | {len(group)} | {100 * a['CER']:.2f} | {100 * a['WER']:.2f} | {100 * a['BoW_F1']:.1f} "
               f"| {100 * a['order']:.1f} | {100 * a['brk_recall']:.0f} | {100 * a['brk_prec']:.0f} "

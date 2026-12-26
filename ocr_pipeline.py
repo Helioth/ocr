@@ -9,7 +9,7 @@ process.  It can also be used on its own::
 
 Steps, for each file:
 
-1. reading: page count, existing text layer (a PDF « born digital » has
+1. reading: page count, existing text layer (a PDF “born digital” has
    exact text: it can be used instead of the OCR), rendering of the other
    pages at 300 DPI (pdftoppm, uncompressed images), or the image itself;
 2. PaddleOCR text recognition: page orientation (0/90/180/270°) by
@@ -248,7 +248,7 @@ class PaddleThread:
     cancellation is handled at once (the thread is then abandoned and the
     process exits right after the clean-up, see main()).  The Paddle
     predictor must stay in a single thread: its CPU back-end (oneDNN) fails
-    with « std::exception » when called from another thread.
+    with “std::exception” when called from another thread.
     """
 
     def __init__(self):
@@ -388,7 +388,7 @@ def inspect_text_layer(pdf, password=None):
     """Text already present in a PDF: ``{"pages": {n: characters}, "ocr_layer": bool}``.
 
     ``ocr_layer`` is True when the text comes from an earlier OCR (invisible
-    « GlyphLessFont » of Tesseract / OCRmyPDF): its quality is unknown.
+    “GlyphLessFont” of Tesseract / OCRmyPDF): its quality is unknown.
     Works with the system Python too (used by the GUI).
     """
     info = {"pages": {}, "ocr_layer": False}
@@ -448,7 +448,7 @@ def page_image_coverage(pdf, pages, password=None):
 
 
 def _page_list(numbers):
-    """« page 3 », « pages 1, 2 », « pages 1-4, 7 »."""
+    """“page 3”, “pages 1, 2”, “pages 1-4, 7”."""
     numbers = sorted(set(numbers))
     runs = []
     for n in numbers:
@@ -465,7 +465,7 @@ def text_layer_pages(info, pages, mode, coverage=None):
 
     Returns ``(pages, logs, warnings, compared)``.  "ignore": none.  "use":
     every page with text.  "auto": every page with text, except those of an
-    earlier OCR (invisible « GlyphLessFont ») and the pages covered by an
+    earlier OCR (invisible “GlyphLessFont”) and the pages covered by an
     image (over FULL_PAGE_IMAGE of the page), returned in ``compared``: such
     a page is a scan whose text is a stamp, a copier's OCR or an earlier
     one, of unknown quality and often partial, or a digital page drawn on a
@@ -866,7 +866,7 @@ class PaddleCache:
 
 
 def _input_image(path, mode):
-    """The pixels of an image file, as « RGB », « BGR » (OpenCV's order) or « L »."""
+    """The pixels of an image file, as “RGB”, “BGR” (OpenCV's order) or “L”."""
     import numpy
     from PIL import Image
     with Image.open(path) as picture:
@@ -1099,7 +1099,7 @@ def read_page(predict, png):
 # the boxes read from the back of the sheet reach 0.15 to 0.37 of the ink of
 # the well-read boxes of their page; the boxes of the front read below 0.80
 # (the only ones that may be dropped) at least 0.92, faded or not, but for a
-# lone « 7 » (0.61); the well-read ones at least 0.79 (lighter headers).
+# lone “7” (0.61); the well-read ones at least 0.79 (lighter headers).
 # ocr_layout.drop_garbled_boxes compares the two.
 INK_PERCENTILE = 2
 PAPER_PERCENTILE = 90
@@ -1143,16 +1143,16 @@ def recover_list_numbers(areas, raw_pages, page_image, predict, work):
     """Second reading of the places where a list number was lost.
 
     At 1 920 px, the detection sometimes misses a small mark left of a wide
-    blank (« 2. » before an article); the whole page at full resolution
+    blank (“2.” before an article); the whole page at full resolution
     would cost twice the time.  ``areas`` (ocr_layout.lost_number_areas)
     are cut out of the page image at full resolution, enlarged NUMBER_ZOOM
-    times (on a noisy scan the detection finds « 7. » only so) and read
+    times (on a noisy scan the detection finds “7.” only so) and read
     again (``predict``, orientation unchanged); a box that starts with one of the
-    missing numbers in the style of the list (« 7. », « 7) ») gives that
+    missing numbers in the style of the list (“7.”, “7)”) gives that
     number, added to the raw page where it was found, or put in place of
-    the same number read without its sign (« 7 »).  ``page_image(n)``
+    the same number read without its sign (“7”).  ``page_image(n)``
     gives the image of page n again (deleted after use).  Returns
-    ``[(page number, « 7. »)]``.
+    ``[(page number, “7.”)]``.
     """
     from PIL import Image
     recovered = []
@@ -1204,7 +1204,7 @@ def recover_list_numbers(areas, raw_pages, page_image, predict, work):
                 covered = [k for k, other in enumerate(raw["boxes"])
                            if max(_overlap(found, other), _overlap(other, found)) > 0.5]
                 if covered:
-                    # Read before as the number without its sign (« 4 », « 4, »): the
+                    # Read before as the number without its sign (“4”, “4,”): the
                     # second reading, at a higher resolution, gives the sign.
                     k = covered[0]
                     if len(covered) > 1 or not re.fullmatch(rf"\s*{match.group(1)}\W?\s*", raw["texts"][k]):
@@ -1284,9 +1284,9 @@ class SpellChecker:
     def unknown(self, words, french_only=False):
         """Subset of ``words`` that no dictionary knows; None if the check failed.
 
-        A word with a letter whose sign French never uses (« penșion »,
-        « Dvořák ») is checked by the French dictionary alone: the English
-        one accepts such words as pieces (« pen » + « ion »)."""
+        A word with a letter whose sign French never uses (“penșion”,
+        “Dvořák”) is checked by the French dictionary alone: the English
+        one accepts such words as pieces (“pen” + “ion”)."""
         remaining = set(words)
         for k, dictionary in enumerate(self.dictionaries[:1] if french_only else self.dictionaries):
             asked = remaining if k == 0 else {w for w in remaining if not ocr_core.has_foreign_sign(w)}
@@ -1384,7 +1384,7 @@ class Engine:
 
     def recognise(self, png, report):
         if not self.started:
-            report.log("Initialisation de PaddleOCR…")
+            report.log("Loading PaddleOCR…")
             if self.cache is None:
                 self._load()
             self.started = True
@@ -1549,7 +1549,7 @@ def check_job(source, output, args):
     if output == source:
         raise PipelineError("The output file would be the document itself; choose another name.")
     if not output.parent.exists() and args.output_dir:
-        try:  # --output-dir names a folder to fill: created like « mkdir -p »
+        try:  # --output-dir names a folder to fill: created like “mkdir -p”
             output.parent.mkdir(parents=True, exist_ok=True)
         except OSError as error:
             raise PipelineError(f"The output folder {output.parent} cannot be created "
@@ -1783,7 +1783,7 @@ def llm_step(model, texts, checker, report, work, total_stages):
     report.stage(4, total_stages, f"Correcting the text with the LLM ({model})")
     if not checker.available:
         report.warn(f"Dictionaries not available ({ocr_system.install_hint('dictionaries')}): "
-                    "the LLM corrections have no target, step skipped.")
+                    "the words to correct cannot be chosen, step skipped.")
         report.advance(WEIGHT_LLM * len(texts))
         return texts, 0
     report.log("Dictionaries: " + ", ".join(checker.dictionaries)

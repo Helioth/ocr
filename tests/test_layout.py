@@ -170,7 +170,7 @@ class FurnitureTest(unittest.TestCase):
             self.assertTrue(text.startswith("Le présent rapport"))
 
     def test_running_header_whose_page_number_is_misread(self):
-        # « 1/2 » read « 172 » on the first page (the slash taken for a 7),
+        # “1/2” read “172” on the first page (the slash taken for a 7),
         # and a letter misread in the header of the second page.
         pages = [raw_page([(300, 150, "Fiduciaire Romande SA – Rapport de révision 2025"), (2000, 150, "172")]
                           + self.BODY),
@@ -199,7 +199,7 @@ class FurnitureTest(unittest.TestCase):
 
     def test_the_last_line_of_a_form_ending_with_1_stays(self):
         # Apart at the bottom, ending with the number of the page, but no
-        # running title: no dash, no year, a « : » or a cell of figures.
+        # running title: no dash, no year, a “:” or a cell of figures.
         for cells in ([(300, "Nombre d'exemplaires remis"), (2100, "1")], [(300, "Annexes"), (2100, "1")],
                       [(300, "Total des dossiers traités"), (2100, "1")],
                       [(300, "Total"), (1200, "12"), (2100, "1")], [(300, "Signature :"), (2100, "1")]):
@@ -249,7 +249,7 @@ class FurnitureTest(unittest.TestCase):
         self.assertNotIn("- 1 -", texts[0])
 
     def test_bare_page_numbers_must_follow_the_pages(self):
-        # « 7 », « 8 », « 9 »: printed numbers of pages 1-3 (offset 6), removed;
+        # “7”, “8”, “9”: printed numbers of pages 1-3 (offset 6), removed;
         # a figure alone above the page number on page 2 stays.
         pages = [raw_page(self.BODY + [(1200, 3380, str(n + 6))]) for n in (1, 2, 3)]
         pages[1] = raw_page(self.BODY + [(300, 3200, "412"), (1200, 3380, "8")])
@@ -358,7 +358,7 @@ class GarbledTest(unittest.TestCase):
         self.assertIn("a505", text_of(page)[0])
 
 
-RAGGED = [  # a paragraph aligned on the left only (« en drapeau »)
+RAGGED = [  # a paragraph aligned on the left only (“en drapeau”)
     "Le comité a décidé de remplacer la chaudière de la salle de gym, une installation datant de",
     "1974 et permettant à peine de chauffer la salle à",
     "16 degrés en hiver. Les travaux auront lieu du 3 au 21 août, à un moment où la salle est peu",
@@ -391,8 +391,8 @@ class StructureTest(unittest.TestCase):
         self.assertEqual(text.rstrip(), "Le mot de la présidente\n\n" + " ".join(RAGGED) + "\n\nBonne lecture à toutes et à tous !")
 
     def test_list_whose_dashes_the_scan_lost(self):
-        # PaddleOCR does not see « – » bullets: the items start a bit right
-        # of the text and in lower case, and the first one lost its « ; ».
+        # PaddleOCR does not see “–” bullets: the items start a bit right
+        # of the text and in lower case, and the first one lost its “;”.
         # Items stay apart; an item on two lines stays whole.
         intro = "Les contrôles ont mis en évidence les faiblesses suivantes, classées par priorité :"
         items = ["documentation incomplète de l'origine des fonds de 12 dossiers privés",
@@ -409,7 +409,7 @@ class StructureTest(unittest.TestCase):
 
     def test_first_item_of_a_list_whose_dashes_the_scan_lost(self):
         # The paragraph ends with a full stop on a full line; the first item,
-        # whose « – » is lost, starts further right: it is an item too.
+        # whose “–” is lost, starts further right: it is an item too.
         para = ["Pour pouvoir terminer la déclaration, il nous manque encore les pièces suivantes, que",
                 "nous vous remercions de nous faire parvenir avant la fin du mois pour terminer notre travail."]
         items = ["l'attestation du troisième pilier lié de Madame ;", "le relevé fiscal de la banque cantonale ;",
@@ -422,7 +422,7 @@ class StructureTest(unittest.TestCase):
                          + ["Avec nos remerciements, nous vous adressons nos salutations distinguées."])
 
     def test_paragraph_after_an_item_with_hanging_lines(self):
-        # « c) » and its text, the next lines under the text; the paragraph
+        # “c)” and its text, the next lines under the text; the paragraph
         # that follows is back at the margin.
         lines = [(300, 500, "Trois variantes ont été étudiées :"),
                  (300, 560, "a)"), (380, 560, "un raccordement au chauffage à distance ;"),
@@ -466,7 +466,7 @@ class StructureTest(unittest.TestCase):
         self.assertEqual(len(analysed[0].blocks), 1)
 
     def test_a_speck_read_as_a_bullet_does_not_cut_a_word(self):
-        # « instal- » / « • lations »: the bullet is a speck, in the box or alone.
+        # “instal-” / “• lations”: the bullet is a speck, in the box or alone.
         full = 1960
         for second in ([(300, 460, "• lations arrivent en fin de vie et doivent être remplacées.")],
                        [(300, 460, "•", 0.60, 20), (330, 460, "lations arrivent en fin de vie et doivent être remplacées.")]):
@@ -474,7 +474,7 @@ class StructureTest(unittest.TestCase):
             analysed, texts = ocr_core.build_pages([raw_page(lines)])
             self.assertEqual([b.kind for b in analysed[0].blocks], ["para"])
             self.assertIn("Plusieurs installations arrivent", texts[0])
-        # Real bullets stay: after « : », or a list of several items.
+        # Real bullets stay: after “:”, or a list of several items.
         lines = [(300, 400, "Il faut apporter :"), (300, 460, "• pommes"), (300, 520, "• poires")]
         self.assertIn("• pommes\n• poires", text_of(raw_page(lines))[0])
         lines = [(300, 400, "Les travaux prévus cette année concernent la toiture et les fenêtres du bâtiment",
@@ -615,8 +615,8 @@ class StructureTest(unittest.TestCase):
         self.assertEqual(ocr_layout.numbering_gaps(pages), [])
 
     def test_where_a_lost_list_number_is_searched(self):
-        # Hanging list: number, wide blank, text.  « 3. » was lost: it is
-        # searched between the lines of « 2. » and « 4. », across the left
+        # Hanging list: number, wide blank, text.  “3.” was lost: it is
+        # searched between the lines of “2.” and “4.”, across the left
         # edge of the numbers, in the frame of the page image.
         lines = []
         for k, (number, text) in enumerate([("1.", "La salle est louée aux sociétés locales."),
@@ -631,7 +631,7 @@ class StructureTest(unittest.TestCase):
             self.assertIn("2. Les demandes sont adressées au greffe.\n", texts[0], "a list, not a table")
             [(page, style, missing, (x1, y1, x2, y2))] = ocr_layout.lost_number_areas(pages)
             self.assertEqual((page, style, missing), (0, ".", [3]))
-            # The box « 3. » would have on the image, and the start of its text.
+            # The box “3.” would have on the image, and the start of its text.
             whole = raw_page(lines + [(300, 740, "3.")], skew=skew)
             lost, text = whole["boxes"][-1], whole["boxes"][4]
             self.assertTrue(x1 <= lost[0] and lost[2] <= x2 < text[0], (x1, x2, lost, text))
@@ -645,7 +645,7 @@ class StructureTest(unittest.TestCase):
         self.assertEqual(ocr_layout.clean_box_text("12..."), "12...")
 
     def test_speck_read_as_a_full_stop_after_an_article(self):
-        """« de », « la », « les »… are always followed by a word: a dot there is a speck."""
+        """“de”, “la”, “les”… are always followed by a word: a dot there is a speck."""
         clean = ocr_layout.clean_box_text
         self.assertEqual(clean("avec l'aide de.M. Jérôme Cuendet"), "avec l'aide de M. Jérôme Cuendet")
         self.assertEqual(clean("en accord avec la direction de. la Fondation."),
@@ -683,8 +683,8 @@ class LineEndTest(unittest.TestCase):
 
     def test_word_cut_into_two_words_is_glued(self):
         """Like hunspell, the fake French dictionary accepts any two known words
-        joined by a hyphen (« seule-ment »): the joined French word wins; a real
-        compound keeps its hyphen, even when English knows it glued (« rendezvous »)."""
+        joined by a hyphen (“seule-ment”): the joined French word wins; a real
+        compound keeps its hyphen, even when English knows it glued (“rendezvous”)."""
         french = {"seulement", "seule", "ment", "journée", "jour", "née", "souvent", "sou", "vent", "forte",
                   "fortement", "porte", "parole", "porte-parole", "rendez", "vous", "rendez-vous", "week-end",
                   "end", "grand", "mère", "grand-mère", "après", "midi", "après-midi", "auto", "école",
@@ -718,7 +718,7 @@ class LineEndTest(unittest.TestCase):
                          "Les entretiens avec les collaborateurs ont lieu.")
 
     def test_hyphen_lost_by_the_scan(self):
-        # « exté » unknown, « extérieurs » known: glued; « la maison » stays two words.
+        # “exté” unknown, “extérieurs” known: glued; “la maison” stays two words.
         self.assertEqual(self.join(["Les auditeurs exté", "rieurs visitent la", "maison chaque année."]),
                          "Les auditeurs extérieurs visitent la maison chaque année.")
 

@@ -126,8 +126,8 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(any("no suspicious word" in e.get("message", "") for e in events))
 
     def test_accent_misread_is_repaired_without_llm(self):
-        # The fake dictionaries know every word but these: « lièu » has one known
-        # form, « lieu »; « dü » two, « du » and « dû » (left as it is).
+        # The fake dictionaries know every word but these: “lièu” has one known
+        # form, “lieu”; “dü” two, “du” and “dû” (left as it is).
         misspelled = ({"lièu", "dü"} | ocr_core.accent_variants("lièu") | ocr_core.accent_variants("dü")
                       | ocr_core.confusion_variants("lièu") | ocr_core.confusion_variants("dü")) - {"lieu", "du", "dû"}
         code, events, err = self.run_pipeline("--no-llm", pages=[["Au lièu de la réunion, il est dü."]],
@@ -198,7 +198,7 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual(self.workdirs(), [])
 
     def test_numbered_list_with_a_gap(self):
-        # « 3. » missing: its place is read again; here the fake page image
+        # “3.” missing: its place is read again; here the fake page image
         # cannot be opened, which must not cost the document.  The gap is
         # reported.
         pages = [["Règlement", "1. La salle est louée.", "2. Les demandes vont au greffe.",
@@ -513,7 +513,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(process.returncode, 0, err.decode())
         events = [json.loads(line) for line in out.decode().splitlines()]
         messages = [e.get("message", "") for e in events]
-        self.assertEqual(sum(1 for m in messages if m.startswith("Initialisation de PaddleOCR")), 1)
+        self.assertEqual(sum(1 for m in messages if m.startswith("Loading PaddleOCR")), 1)
         self.assertEqual([e["type"] for e in events if e["type"] in ("file", "done", "error", "idle")],
                          ["file", "done", "idle", "file", "error", "idle", "file", "done", "idle"])
         self.assertIn("Directive", (self.folder / "un.txt").read_text(encoding="utf-8"))
@@ -642,7 +642,7 @@ class PipelineTest(unittest.TestCase):
 
     def test_output_folder_that_does_not_exist(self):
         # --output-dir names a folder to fill: it is created.  --output into a
-        # missing folder says so, instead of « lecture seule ? ».
+        # missing folder says so, instead of “lecture seule ?”.
         target = self.folder / "nouveau" / "sous-dossier"
         code, events, err = self.run_pipeline("--no-llm", "--output-dir", str(target))
         self.assertEqual(code, 0, err)
@@ -712,7 +712,7 @@ class PipelineTest(unittest.TestCase):
 
     def test_sixteen_bit_image_is_scaled_not_clipped(self):
         # 16-bit grey scan: paper 65535, ink 6000.  Clipped to 8 bits, every
-        # pixel would be white (blank page, then « aucun texte reconnu »).
+        # pixel would be white (blank page, then “aucun texte reconnu”).
         import ocr_pipeline
         from PIL import Image, ImageDraw
         page = Image.new("I", (200, 100), 65535)
@@ -766,7 +766,7 @@ class LostListNumberTest(unittest.TestCase):
             with Image.open(path) as crop:
                 calls.append((crop.size, options))
                 height = crop.size[1]
-            # « 3. » where the other numbers are (x 300-340 on the page), half-way down the place,
+            # “3.” where the other numbers are (x 300-340 on the page), half-way down the place,
             # in the frame of the enlarged crop
             return [{"rec_texts": [answer], "rec_scores": [0.97],
                      "rec_boxes": [[120, height // 2 - 40, 200, height // 2 + 40]], "rec_polys": None}]

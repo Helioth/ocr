@@ -15,10 +15,10 @@ bench/README.md); --no-cache reads every page again.
 
 Each page is rendered as the tool renders it (pdftoppm, 300 DPI, no other
 pre-processing) and given to PaddleOCR with the tool's settings (variant
-« v111 », the default; « final » is the 1.1.0 one) or with the settings of an older variant, for
+“v111”, the default; “final” is the 1.1.0 one) or with the settings of an older variant, for
 comparisons.  RESULTS/<variant>/<pdf stem>/page-N.json receives the texts,
 boxes, polygons, scores, page orientation angle and image size: the same
-data as « ocr_pipeline.py --raw-dir », so that a new layout algorithm is
+data as “ocr_pipeline.py --raw-dir”, so that a new layout algorithm is
 measured offline (bench/score.py --raw) without running the OCR again.
 """
 

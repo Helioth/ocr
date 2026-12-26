@@ -156,7 +156,7 @@ class CacheTest(unittest.TestCase):
         self.assertEqual((engine.cache.hits, engine.cache.misses), (2, 0))
         self.assertIsNone(engine.ocr)
         logged = [c.args[0] for c in report.log.call_args_list]
-        self.assertEqual(logged, ["Initialisation de PaddleOCR…"] * 2)  # the same messages as without the cache
+        self.assertEqual(logged, ["Loading PaddleOCR…"] * 2)  # the same messages as without the cache
 
     def test_off_by_default(self):
         with mock.patch.dict(os.environ, {}, clear=False):

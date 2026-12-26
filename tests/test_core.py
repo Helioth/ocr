@@ -293,14 +293,14 @@ class RepairAccentsTest(unittest.TestCase):
         self.assertEqual(texts, ["lieu, lièu-dit, lièux et lieu.\n"])
 
     def test_ambiguous_word_is_left(self):
-        # « dü » could be « du » or « dû », « Lè » could be « Le » or « Lé ».
+        # “dü” could be “du” or “dû”, “Lè” could be “Le” or “Lé”.
         self.assertEqual(self.repair("Il est dü. Lè comité.\n")[1], {})
 
     def test_a_capital_only_becomes_an_ordinary_word(self):
-        # « Zürich » → « Zurich » would turn a correct name into another one.
+        # “Zürich” → “Zurich” would turn a correct name into another one.
         # Since 1.1.4, a capitalised word with a sign foreign to French in
-        # the middle of a sentence is a name too (« au Comíté », like « de
-        # Mme Hadžić »): it stays.
+        # the middle of a sentence is a name too (“au Comíté”, like “de
+        # Mme Hadžić”): it stays.
         texts, fixes = self.repair("Siège à Zürich. Élle est au Comíté.\n")
         self.assertEqual(fixes, {"Élle": "Elle"})
         self.assertEqual(texts, ["Siège à Zürich. Elle est au Comíté.\n"])
@@ -319,14 +319,14 @@ class RepairAccentsTest(unittest.TestCase):
             "Pęndant la séance, le comité a voté.": "Pendant la séance, le comité a voté.",
             "Ęnsuite le comité a voté.": "Ensuite le comité a voté.",
             # Names: after a title, in mid-sentence, in a list, in a column, at
-            # the end of a line, or short (« Šala » → « Sala » is French).
+            # the end of a line, or short (“Šala” → “Sala” is French).
             "Le dossier de Mme Hadžić est transmis.": None,
             "Le comité a voté avec Jovičić.": None,
             "Présents : Jovičić Ana, Hadžić Emir": None,
             "Hadžić\tAmra\t1985": None,
             "Signé : Jovičić": None,
             "Šala a signé.": None,
-            # Never a word of another dictionary (« music », « basic »).
+            # Never a word of another dictionary (“music”, “basic”).
             "le dossier de la mušić du comité": None,
         }
         for text, expected in cases.items():
@@ -338,13 +338,13 @@ class RepairAccentsTest(unittest.TestCase):
         # their length; another short capitalised word may be a name.
         french = {"voici", "selon", "pain", "le", "rapport", "la", "loi", "a", "signé", "du", "comité", "de", "rien"}
 
-        def known(words, french_only=False):  # a capital first only, as hunspell (not « VoIci »)
+        def known(words, french_only=False):  # a capital first only, as hunspell (not “VoIci”)
             return {w for w in words if w[:1].lower() + w[1:] in french}
 
         cases = {
             "Volci le rapport du comité.": "Voici le rapport du comité.",
             "Le comité a signé. Selom la loi, rien.": "Le comité a signé. Selon la loi, rien.",
-            "Paln a signé le rapport.": None,              # « pain » is French, but no grammatical word
+            "Paln a signé le rapport.": None,              # “pain” is French, but no grammatical word
             "Le rapport de Volci.": None,                  # not at the start of a sentence
             "Présents : Selom Ana": None,                  # a list of names
             "Volci a signé. Le comité de Volci.": None,    # a name somewhere: a name everywhere
@@ -364,16 +364,16 @@ class RepairAccentsTest(unittest.TestCase):
         cases = {
             "Le programme Bátiments du canton.": "Le programme Bâtiments du canton.",
             "Le fonds Hópitaux du canton.": "Le fonds Hôpitaux du canton.",
-            "Le dossier Martínez du canton.": None,   # no French word with « î »: a name
+            "Le dossier Martínez du canton.": None,   # no French word with “î”: a name
             "Le fonds Róme du canton.": None,         # fewer than seven letters: a name
-            "Le dossier Ibáñez du canton.": None,     # « ñ » has no French accent
+            "Le dossier Ibáñez du canton.": None,     # “ñ” has no French accent
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(ocr_core.repair_words([text], known)[0], [expected or text])
 
     def test_a_capital_changes_only_where_it_starts_a_sentence(self):
-        # « Hadžić » after « Mme » somewhere: a name everywhere, even at the
+        # “Hadžić” after “Mme” somewhere: a name everywhere, even at the
         # start of a sentence of seven letters or more elsewhere.
         def known(words, french_only=False):
             return {w for w in words if w.lower() in {"hadzice", "a", "signé", "mme", "et"}}
@@ -386,14 +386,14 @@ class RepairAccentsTest(unittest.TestCase):
 
     def test_signs_foreign_to_french(self):
         # A sign above a letter is an accent read in the wrong direction
-        # (« oú »: « où », not « ou »); below, a stain under the letter
-        # (« nę »: « ne », not « né »); a letter next to the stain may be
+        # (“oú”: “où”, not “ou”); below, a stain under the letter
+        # (“nę”: “ne”, not “né”); a letter next to the stain may be
         # spoilt too, in a long word.
         self.KNOWN = self.KNOWN | {"ou", "où", "ne", "né", "votre", "environ", "clôtures", "pension"}
         texts, fixes = self.repair("Il dit oú il nę voit rien, votrę pensioń ębviron ; clótures.\n")
         self.assertEqual(fixes, {"oú": "où", "nę": "ne", "votrę": "votre", "pensioń": "pension",
                                  "ębviron": "environ", "clótures": "clôtures"})
-        self.assertEqual(ocr_core.foreign_variants("Łódź")[0], "Łodz")  # « Ł » has no base letter
+        self.assertEqual(ocr_core.foreign_variants("Łódź")[0], "Łodz")  # “Ł” has no base letter
         self.assertEqual(ocr_core.foreign_variants("été"), (None, set(), set()))
 
     def test_exact_text_of_a_digital_pdf_is_left(self):
@@ -410,7 +410,7 @@ class RepairAccentsTest(unittest.TestCase):
 
     def test_names_with_a_french_accent_stay(self):
         # Swiss place names whose form without accent is a French word
-        # (« chable », « sales »): left as they are, mid-sentence.
+        # (“chable”, “sales”): left as they are, mid-sentence.
         self.KNOWN = self.KNOWN | {"chable", "sales", "bale", "réunion", "succursale", "départ", "puis",
                                    "à", "h", "et", "de"}
         sentence = ("Réunion à la succursale de Sâles. Départ du Châble à 8 h, puis Bâle, Môtiers, Vétroz, "
@@ -439,7 +439,7 @@ class RepairAccentsTest(unittest.TestCase):
         self.assertEqual(texts[1], "Un rendez-vous, le dossier classé, la suppléante, les concernées, le compte.\n")
 
     def test_unknown_names_are_not_confused(self):
-        # « Nadla » is one confusion away from « Nadia », a known name: a
+        # “Nadla” is one confusion away from “Nadia”, a known name: a
         # capitalised word mid-sentence is a name and stays.
         self.KNOWN = self.KNOWN | {"Nadia", "avec", "Morel"}
         self.assertEqual(self.repair("Il est avec Nadla Morel.\n")[1], {})
@@ -471,7 +471,7 @@ class SpeckDotTest(unittest.TestCase):
                     "le bétail selon le règlement, soit tenu informé dès que possible ; le prix.du lait est fixé "
                     "chaque année au mois de juin pour les alpage et le troupeau qui monte.")
         text, count = ocr_core.drop_speck_dots(damaged, self.known)
-        self.assertEqual(text, expected)  # « prix.du »: « du » is not in this small dictionary
+        self.assertEqual(text, expected)  # “prix.du”: “du” is not in this small dictionary
         self.assertEqual(count, 20)
 
     def test_addresses_abbreviations_and_numbers_stay(self):
@@ -509,7 +509,7 @@ class NumberRepairTest(unittest.TestCase):
                  "CHF 212 ooo,": "CHF 212 000,", "doté de CHF 75o ooo, qui": "doté de CHF 750 000, qui",
                  "plus de 2 6oo heures": "plus de 2 600 heures", "CHF 4 85o 000 ;": "CHF 4 850 000 ;",
                  "la moyenne de 1i % observée": "la moyenne de 11 % observée", "i1%": "11%", "1oo": "100",
-                 # 1.1.3: a letter first in a group of a number written with spaces, zeros after « / »
+                 # 1.1.3: a letter first in a group of a number written with spaces, zeros after “/”
                  "Dons\t350 780\t384 I20": "Dons\t350 780\t384 120", "Frais\tI01 210\t104 970": "Frais\t101 210\t104 970",
                  "CHF 5/oo0.00": "CHF 5/000.00"}
         for wrong, right in cases.items():
@@ -523,7 +523,7 @@ class NumberRepairTest(unittest.TestCase):
                 "COVID-19 N95 U2 R2D2 4G A320 B737 K2 T1 Li-Ion km2 kWh 100km 50cl 2l 1o IIe XXIe iOS v2 V8 "
                 "C14 U235 SO2 IS0 I2C SiO2 Il p.II II 3e 1re 2nde 21e 6P Pb210 H1N1 Z3 ISO-9001 l'an 2025 "
                 "www.vs.ch 1.5 3.2.1 10'000 1'234.50 1/2 12:30 n°3 sol soi los Is so lo Io i7 i5 ooo Oo "
-                # 1.1.3: a letter before the first digit is a code; « I » needs two digits like « O »
+                # 1.1.3: a letter before the first digit is a code; “I” needs two digits like “O”
                 "I1 I2 I0 0I 1I O12 i10 ISO9001 S10 IR15 IC5 IO.5 OSo").split()
         self.assertGreaterEqual(len(kept), 50)
         for token in kept:

@@ -105,10 +105,10 @@ def main():
         if done and "paddle_cache" in done:  # images found in the cache / read by PaddleOCR
             run["paddle_cache"] = done["paddle_cache"]
         (target / "run.json").write_text(json.dumps(run, ensure_ascii=False, indent=1), encoding="utf-8")
-        failure = next((e.get("message", "") for e in events if e.get("type") == "error"), "le processus s'est arrêté")
-        status = "ok" if done else "ÉCHEC : " + failure[-300:]
+        failure = next((e.get("message", "") for e in events if e.get("type") == "error"), "the process stopped")
+        status = "ok" if done else "FAILED: " + failure[-300:]
         if run.get("paddle_cache", {}).get("hits"):
-            per_page = "(lectures reprises du cache : pas une mesure de vitesse)"
+            per_page = "(readings taken from the cache: no measure of speed)"
         else:
             per_page = f"{seconds / run['pages']:.0f} s/page" if run["pages"] else ""
         print(f"{pdf.stem}: {seconds:.0f} s {per_page} {status}", flush=True)

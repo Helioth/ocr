@@ -81,7 +81,7 @@ class FrozenPagesTest(unittest.TestCase):
             self.assertGreaterEqual(scores["lcs"] / scores["common"], 0.98, key)
 
     def test_structure(self):
-        # Headings, paragraphs, list items, table rows, « Clé : valeur »
+        # Headings, paragraphs, list items, table rows, “Clé : valeur”
         # lines each start on their own line.
         # 1.1.1: breaks judged next to aligned words (bench/metrics.py,
         # breaks_found), so the precision threshold goes from 90 to 95 %,

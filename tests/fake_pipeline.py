@@ -3,19 +3,19 @@
 Like the real pipeline with ``--serve``, it reads the documents to convert on
 its input, one JSON line each ({"input", "output", "overwrite", "password"}),
 and sends an "idle" event after each one; the end of its input ends it.  The
-first document of a process logs « Initialisation de PaddleOCR… », as the
+first document of a process logs “Loading PaddleOCR…”, as the
 real engine does once per process.
 
 FAKE_MODE: success (default), error, slow (runs until SIGTERM), crash (the
 process dies with code 3), done_then_fail (writes the text, reports it, then
 dies with code 1), stubborn (creates FAKE_WORKDIR, reports it and ignores
 SIGTERM); crash also creates and reports FAKE_WORKDIR when it is set.  A
-document whose name contains « echec » always fails (error mode).
+document whose name contains “echec” always fails (error mode).
 FAKE_PASSWORD: if set, the document needs this password (given in its request).
 FAKE_ARGV_FILE: if set, one JSON line per document is appended there: the
-command line of the process (« argv »), its process id (« pid »), the
-request without the password (« input », « output », « overwrite ») and
-whether a password was given (« password_given »).
+command line of the process (“argv”), its process id (“pid”), the
+request without the password (“input”, “output”, “overwrite”) and
+whether a password was given (“password_given”).
 """
 
 import json
@@ -52,7 +52,7 @@ def convert(job, first):
     emit("log", level="info", message="PDF : fake.pdf — 2 pages")
     emit("stage", number=2, total=4, label="Recognising the text (PaddleOCR)")
     if first:
-        emit("log", level="info", message="Initialisation de PaddleOCR…")
+        emit("log", level="info", message="Loading PaddleOCR…")
     emit("progress", fraction=0.25)
     if mode == "slow":
         for _ in range(600):
