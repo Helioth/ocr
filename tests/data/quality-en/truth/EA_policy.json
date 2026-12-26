@@ -1,0 +1,52 @@
+{
+ "name": "EA_policy",
+ "pages": [
+  [
+   "Internal Policy No. 2026-04",
+   "Use of digital tools and protection of personal data",
+   "Issued by: Executive Office, Northfield Advisory Ltd.",
+   "Effective date: April 1st, 2026",
+   "Reference: EO/2026/04-GDPR",
+   "1. Purpose and scope",
+   "This policy sets out the rules for using the digital tools that Northfield Advisory Ltd. (the “Company”) makes available to its staff. It applies to all employees, including interns, outside contractors and members of the Board, wherever they happen to be working.",
+   "It supplements the Staff Handbook of 12 January 2024 and the Information Security Policy (version 3.2). If there is any inconsistency, the Data Protection Act and the GDPR prevail.",
+   "2. General principles",
+   "Each employee is responsible for how he or she uses the Company's equipment. In particular, everyone must:",
+   "• keep passwords secret and never share them with a third party;",
+   "• lock the screen when leaving the desk, even for a few minutes;",
+   "• report any incident to the IT Help Desk without delay (ext. 4410);",
+   "• not install any software that hasn't been approved by the security officer.",
+   "Occasional private use is tolerated as long as it is reasonable and doesn't affect the quality of the work. It must never put the network or the clients' files at risk, e.g. by opening unknown attachments.",
+   "3. Email",
+   "3.1 Sending confidential documents",
+   "Documents marked “Confidential” or “Strictly confidential” may only be sent outside the Company in encrypted form. The password must be given through another channel, i.e. by text message or over the phone, and never in the same email.",
+   "3.2 Keeping messages",
+   "Messages about an engagement are filed in the client's folder within 30 days of receipt. The statutory retention period is ten years (see Sec. 14 of the Handbook)."
+  ],
+  [
+   "4. Working from home and mobile devices",
+   "Staff may work from home up to two days a week, with the written agreement of their line manager. They must use the laptop supplied by the Company and connect to the internal network through the VPN.",
+   "The following conditions must be met:",
+   "(a) the workspace is in a room that can be closed, out of sight of visitors;",
+   "(b) printed documents are destroyed with a cross-cut shredder;",
+   "(c) no client data is saved on a personal device or an up-to-date home backup.",
+   "A flat-rate allowance of £45.00 a month covers electricity and internet costs. It is reviewed every year by Human Resources.",
+   "5. Responsibilities",
+   "Mr. Lawrence Duffield, Chief Information Security Officer, oversees the implementation of this policy. Ms. Karen Whitlock-Burns, Data Protection Officer, answers questions about the processing of personal data and keeps the register of processing activities. Dr. J. R. O'Brien acts as their deputy.",
+   "Serious breaches may lead to a warning or even to dismissal. The damage caused by the incident of November 3, 2025, estimated at £18,750.00, shows how much these rules matter.",
+   "6. Entry into force",
+   "This policy was approved by the Management Committee on 17 March 2026. It comes into force on 1 April 2026 and replaces Policy No. 2021-11 of 8 September 2021.",
+   "Bristol, 18 March 2026 — Peter A. Rochford, Managing Director"
+  ]
+ ],
+ "footers": [
+  [
+   "Northfield Advisory Ltd. – Internal use only",
+   "Page 1 of 2"
+  ],
+  [
+   "Northfield Advisory Ltd. – Internal use only",
+   "Page 2 of 2"
+  ]
+ ]
+}

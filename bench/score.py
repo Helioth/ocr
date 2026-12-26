@@ -20,6 +20,7 @@ measure no reading, run.json or the raw pages say so with ``paddle_cache``).
 """
 
 import argparse
+import functools
 import json
 import statistics
 import sys
@@ -45,10 +46,11 @@ def load_truth(corpus):
 
 
 def heading_units():
-    """{document name: set of flattened headings}, from bench/corpus_content.py."""
-    from corpus_content import DOCUMENTS
+    """{document name: set of flattened headings}, from the contents of the corpus."""
+    import corpus_content
+    import corpus_content_en
     result = {}
-    for doc in DOCUMENTS:
+    for doc in corpus_content.DOCUMENTS + corpus_content_en.DOCUMENTS:
         found = set()
         for block in doc["blocks"]:
             if block[0] in HEADING_KINDS:
@@ -73,10 +75,18 @@ def markdown_headings(units, text, headings):
     return len(on_page), found, len(marked), right
 
 
-def spell_checker():
+@functools.lru_cache(maxsize=None)
+def spell_checker(language):
+    """``known_words`` for the documents in ``language``, None without its dictionary."""
     import ocr_pipeline
-    checker = ocr_pipeline.SpellChecker()
+    checker = ocr_pipeline.SpellChecker(language)
     return checker.known_words if checker.available else None
+
+
+def language_of(pages):
+    """Language of a document, detected as the tool does."""
+    import ocr_language
+    return ocr_language.detect(text for page in pages for text in page["texts"])
 
 
 def raw_pages(folder):
@@ -88,7 +98,7 @@ def raw_pages(folder):
     return pages
 
 
-def score_raw(root, truth, levels, docs, known, per_page, markdown, out_dir):
+def score_raw(root, truth, levels, docs, use_dictionary, per_page, markdown, out_dir):
     import ocr_core
     rows, times, details = {}, {}, []
     headings, heading_counts = (heading_units() if markdown else {}), {}
@@ -99,7 +109,9 @@ def score_raw(root, truth, levels, docs, known, per_page, markdown, out_dir):
         pages = raw_pages(folder)
         if not pages:
             continue
-        _analysed, texts = ocr_core.build_pages(pages, known, markdown=markdown)
+        language = language_of(pages)
+        known = spell_checker(language) if use_dictionary else None
+        _analysed, texts = ocr_core.build_pages(pages, known, markdown=markdown, language=language)
         for n, (text, units) in enumerate(zip(texts, truth[doc]["pages"]), 1):
             scores = page_scores(units, text, truth[doc]["footers"][n - 1])
             rows.setdefault(level, []).append(scores)
@@ -186,8 +198,7 @@ def main():
     levels = [lv for lv in LEVELS if lv in args.levels.split(",")]
     docs = args.docs.split(",")
     if args.raw:
-        known = None if args.no_dict else spell_checker()
-        rows, times, details = score_raw(Path(args.raw), truth, levels, docs, known, args.per_page,
+        rows, times, details = score_raw(Path(args.raw), truth, levels, docs, not args.no_dict, args.per_page,
                                          args.markdown, Path(args.save) if args.save else None)
         print_table(args.title or Path(args.raw).name, rows, times, levels)
         for name, n, scores in details:

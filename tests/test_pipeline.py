@@ -115,6 +115,22 @@ class PipelineTest(unittest.TestCase):
         stages = [e["number"] for e in events if e["type"] == "stage"]
         self.assertEqual(stages, [1, 2, 3, 4, 5])
 
+    def test_language_of_the_document(self):
+        english = [["This policy applies to all the employees of the company and to their guests."]]
+        misspelled = json.dumps(["maison", "personnel"])
+        cases = (((), english, "Language of the document: English (detected).", "Dictionaries: en_US, en_GB, fr_CH"),
+                 ((), None, "Language of the document: French (detected).", "Dictionaries: fr_CH, en_US"),
+                 (("--language", "fr"), english, None, "Dictionaries: fr_CH, en_US"),
+                 (("--language", "en"), [["Invoice 2026-114"]], None, "Dictionaries: en_US, en_GB, fr_CH"))
+        for options, pages, detected, dictionaries in cases:
+            with self.subTest(options=options, detected=detected), FakeOllama(responses=['{"corrections": []}'] * 2) as ollama:
+                code, events, err = self.run_pipeline("--model", "gemma3:4b", "--overwrite", *options, ollama=ollama,
+                                                      FAKE_MISSPELLED=misspelled, **({"pages": pages} if pages else {}))
+                self.assertEqual(code, 0, err)
+                messages = [e.get("message", "") for e in events]
+                self.assertEqual([m for m in messages if m.startswith("Language")], [detected] if detected else [])
+                self.assertTrue(any(m.startswith(dictionaries + " (") for m in messages), messages)
+
     def test_word_known_in_english_only_is_not_an_error(self):
         answer = json.dumps({"corrections": [{"find": "workflow", "replace": "flux"}]})
         pages = [["Le workflow d'ouverture"]]

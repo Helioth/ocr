@@ -155,7 +155,7 @@ class ApplyCorrectionsTest(unittest.TestCase):
         corrections = [{"find": f"mot{chr(97 + i)}x", "replace": f"mot{chr(97 + i)}"} for i in range(15)]
         _, applied, rejected = ocr_core.apply_corrections(text, corrections)
         self.assertEqual((len(applied), len(rejected)), (10, 5))
-        self.assertEqual(rejected[0]["reason"], "plus de 10 corrections")
+        self.assertEqual(rejected[0]["reason"], "more than 10 corrections")
 
 
 class OcrPlausibilityTest(unittest.TestCase):
@@ -310,8 +310,8 @@ class RepairAccentsTest(unittest.TestCase):
                   "greffe", "du", "dossier", "de", "mme", "est", "transmis", "signé"}
         english = {"music", "basic"}
 
-        def known(words, french_only=False):
-            lexicon = french if french_only else french | english
+        def known(words, main_only=False):
+            lexicon = french if main_only else french | english
             return {w for w in words if w.lower() in lexicon}
 
         cases = {
@@ -338,7 +338,7 @@ class RepairAccentsTest(unittest.TestCase):
         # their length; another short capitalised word may be a name.
         french = {"voici", "selon", "pain", "le", "rapport", "la", "loi", "a", "signé", "du", "comité", "de", "rien"}
 
-        def known(words, french_only=False):  # a capital first only, as hunspell (not “VoIci”)
+        def known(words, main_only=False):  # a capital first only, as hunspell (not “VoIci”)
             return {w for w in words if w[:1].lower() + w[1:] in french}
 
         cases = {
@@ -358,7 +358,7 @@ class RepairAccentsTest(unittest.TestCase):
         # gives a French word (a common noun in a title); a name keeps it.
         french = {"bâtiments", "hôpitaux", "rôme", "martinez", "le", "programme", "fonds", "du", "canton", "dossier"}
 
-        def known(words, french_only=False):
+        def known(words, main_only=False):
             return {w for w in words if w.lower() in french}
 
         cases = {
@@ -375,7 +375,7 @@ class RepairAccentsTest(unittest.TestCase):
     def test_a_capital_changes_only_where_it_starts_a_sentence(self):
         # “Hadžić” after “Mme” somewhere: a name everywhere, even at the
         # start of a sentence of seven letters or more elsewhere.
-        def known(words, french_only=False):
+        def known(words, main_only=False):
             return {w for w in words if w.lower() in {"hadzice", "a", "signé", "mme", "et"}}
 
         text = "Hadžiće a signé. Mme Hadžiće et le comité.\n"

@@ -2,7 +2,7 @@
 
 The bench measures what the tool really delivers, page by page, against a known text: right characters, reading order, structure, headers and footers removed, time. Every setting of the tool was chosen from its measurements.
 
-The corpus is **entirely synthetic**: invented French administrative documents (fictitious names, amounts and references), rendered with ordinary office fonts, then damaged the way a scanner would. No real document is used or needed.
+The corpus is **entirely synthetic**: invented administrative documents, in French and in English (fictitious names, amounts and references), rendered with ordinary office fonts, then damaged the way a scanner would. No real document is used or needed.
 
 ## Vocabulary
 
@@ -13,10 +13,10 @@ The identifiers of the documents and levels are French. They are part of file na
 | `propre` | clean | 300 DPI, no defect |
 | `leger` | light | 300 DPI, ±0.6°, slight blur, grey paper, noise, JPEG 80 |
 | `moyen` | average | 200 DPI, ±1.5°, blur, uneven lighting, less contrast, show-through, stains, JPEG 45 |
-| `fort` | poor | 150 DPI, ±2.8°, blur, very uneven lighting, low contrast, strong noise, JPEG 30; B and K as 1-bit photocopies; page 2 of C upside down |
+| `fort` | poor | 150 DPI, ±2.8°, blur, very uneven lighting, low contrast, strong noise, JPEG 30; B, K and EB as 1-bit photocopies; page 2 of C upside down |
 | `tourne` | turned | document A only: page 1 turned by 90°, page 2 by 270°, 4° skew |
-| `extreme` | extreme | A, D, L, N, O: 150 DPI, ±1.5°, faded ink, strong noise, 1,500 stains, JPEG 30 |
-| `transparence` | show-through | C, M, N: 200 DPI, ±1°, other side visible at 25% of its ink, JPEG 40 |
+| `extreme` | extreme | A, D, L, N, O, EA: 150 DPI, ±1.5°, faded ink, strong noise, 1,500 stains, JPEG 30 |
+| `transparence` | show-through | C, M, N, EC: 200 DPI, ±1°, other side visible at 25% of its ink, JPEG 40 |
 
 | Document | Contents |
 | --- | --- |
@@ -30,11 +30,20 @@ The identifiers of the documents and levels are French. They are part of file na
 | N `rapport` | annual report in Garamond: old-style figures, automatic hyphenation, 45 numbers |
 | O `journal` | one-page newspaper: narrow agenda on the right, list whose dashes are lost |
 
+The English corpus is separate (`--language en`): two pages per document, at the levels `propre`, `moyen` and `fort`, plus one document at `extreme` and one at `transparence`.
+
+| Document | Contents |
+| --- | --- |
+| EA `policy` | internal policy in British English: numbered headings, bullets, (a) (b) (c), amounts in pounds, names with titles, “Page n of 2” footer |
+| EB `minutes` | minutes in American English: table, dashed lists, two columns, automatic hyphenation |
+| EC `letter` | letter: address blocks, borderless table, contractions, borrowed words, header from page 2 on |
+| ED `newsletter` | newsletter in Garamond: old-style figures, narrow side column, automatic hyphenation |
+
 ## Files
 
 | File | Role |
 | --- | --- |
-| `corpus_content.py` | text and structure of the documents |
+| `corpus_content.py`, `corpus_content_en.py` | text and structure of the documents |
 | `make_corpus.py` | rendering, damage, image-only PDFs, known text |
 | `metrics.py` | metrics |
 | `quick_set.py` | quick set of five pages |
@@ -56,7 +65,7 @@ The identifiers of the documents and levels are French. They are part of file na
 
 ## Usage
 
-You need the Python of PaddleOCR (numpy, OpenCV, Pillow), `img2pdf`, the hyphenation patterns `hyphen-fr`, and these fonts (Debian names): `fonts-crosextra-carlito fonts-liberation fonts-dejavu-core fonts-lato fonts-urw-base35 fonts-ebgaramond-extra`.
+You need the Python of PaddleOCR (numpy, OpenCV, Pillow), `img2pdf`, the hyphenation patterns `hyphen-fr` (and `hyphen-en-us`), and these fonts (Debian names): `fonts-crosextra-carlito fonts-liberation fonts-dejavu-core fonts-lato fonts-urw-base35 fonts-ebgaramond-extra`.
 
 ```bash
 # 1. Corpus: 40 PDFs, 80 pages, about 3 minutes
@@ -77,6 +86,14 @@ python3 bench/score.py --raw bench/results/tool/raw --no-dict
 
 # 4. LLM correction (refuses to start if Ollama has another model loaded)
 python3 bench/run_llm.py --raw bench/results/tool/raw --model gemma3:4b
+```
+
+The English corpus (14 PDFs, 28 pages) follows the same steps:
+
+```bash
+~/paddleocr/.venv/bin/python bench/make_corpus.py --language en --out bench/corpus/en
+python3 bench/run_tool.py --out bench/results/en --threads 4 --all --corpus bench/corpus/en --docs EA,EB,EC,ED
+python3 bench/score.py --raw bench/results/en/raw --corpus bench/corpus/en --docs EA,EB,EC,ED --per-page
 ```
 
 `bench/corpus` and `bench/results` are ignored by Git.
@@ -103,7 +120,9 @@ Reading an image takes about 45 seconds, so the bench keeps the results of Paddl
 
 ## Results
 
-Layout replayed on the whole corpus (40 PDFs, 80 pages) with the raw results of 1.1.2. CER and WER in %. Versions 1.1.4 and 1.1.5 give the same scores on every page as 1.1.3, and 1.2.0 does not change the text rules.
+### French corpus
+
+Layout replayed on the whole corpus (40 PDFs, 80 pages) with the raw results of 1.1.2. CER and WER in %. Versions 1.1.4 and 1.1.5 give the same scores on every page as 1.1.3, and 1.2.0 does not change the text rules. In 1.3.0, the texts of the 8 documents of `tests/data/quality` are identical, in text and in Markdown.
 
 | Level | Pages | CER | WER | Breaks R / P | Footers left |
 | --- | --- | --- | --- | --- | --- |
@@ -120,6 +139,24 @@ Layout replayed on the whole corpus (40 PDFs, 80 pages) with the raw results of 
 - **Footers left**: O moyen and O fort, a one-page document whose page number was not read. Nothing then tells that line from the text.
 - **Numbers of N** (old-style figures), right out of 45 in 1.1.2: propre 45, moyen 42, fort 39, extreme 29, transparence 44.
 - **Markdown** (1.1.0): 90 to 94% of the headings are marked `#`, and every `#` line is a real heading.
+
+### English corpus
+
+Layout replayed on the same raw results (14 PDFs, 28 pages) with 1.2.0, which applied the French rules to every document, and with 1.3.0. CER and WER in %.
+
+| Level | Pages | CER 1.2.0 | CER 1.3.0 | WER 1.2.0 | WER 1.3.0 |
+| --- | --- | --- | --- | --- | --- |
+| propre | 8 | 0.57 | 0.46 | 1.22 | 0.80 |
+| moyen | 8 | 0.66 | 0.60 | 2.02 | 1.60 |
+| fort | 8 | 0.91 | 0.81 | 3.40 | 2.87 |
+| extreme | 2 | 2.07 | 1.82 | 13.83 | 11.86 |
+| transparence | 2 | 4.55 | 4.55 | 3.99 | 3.99 |
+| **total** | 28 | **1.03** | **0.94** | 3.22 | 2.67 |
+
+- Breaks R / P: 100 / 100 at every level. Reading order: 100%.
+- **Header of the letter** (EC): printed only on page 2, it repeats nowhere, so nothing tells it from the text and it stays on the four scans. This single line makes 172 of the 373 wrong characters. Without it: total 0.51, propre 0.09, moyen 0.23, fort 0.44.
+- **Damage done by the French rules.** 1.2.0 changed words that had been read right: “cross-cut” → “cross-eut”, “flat-rate” → “fiat-rate”, “part-time” → “part-tine”, and removed the dot of “Inc.”.
+- **Corrections of 1.3.0**: every changed word is a word of the document.
 
 ### Progress by version
 
@@ -183,9 +220,11 @@ At 42% of the ink of the other side, PaddleOCR read it as real lines on almost e
 
 ### Dictionaries
 
-- Accents alone, in 1.1.0: poor pages 0.85 → 0.78%. On the raw results of eleven other settings: 88 corrections, all right.
-- Accents and letter confusions, in 1.1.1: 211 corrections over all the raw results, none wrong.
-- Of 1,519 typographic cuts at a line end, 5 hyphens are wrongly kept (0.3%, English words).
+- French, accents alone, in 1.1.0: poor pages 0.85 → 0.78%. On the raw results of eleven other settings: 88 corrections, all right.
+- French, accents and letter confusions, in 1.1.1: 211 corrections over all the raw results, none wrong.
+- English: on 85,000 words of technical documentation, 17 words are changed, nearly all of them identifiers or names in lower case (“runc”, “intl”, “walters”). On a real page, the words read with full confidence are never changed.
+- English words cut at a line end: of 4,035 cuts, none keeps its hyphen wrongly. Of 499 compounds cut at their own hyphen, 32 lose it, all with an accepted joined form (“halfway”, “runtime”, “nonstandard”).
+- French: of 1,519 typographic cuts at a line end, 5 hyphens are wrongly kept (0.3%, English words).
 
 ### LLM correction
 

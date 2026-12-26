@@ -2,6 +2,7 @@
 """Measure the optional LLM correction step on the bench.
 
     python3 bench/run_llm.py --raw RESULTS/tool/raw --model gemma3:4b [--levels leger,moyen,fort]
+        [--docs EA,EB,EC,ED for the English corpus]
 
 For each page: layout of the raw PaddleOCR result (as the tool does), then
 the tool's own correction step (words unknown to the dictionaries sent to
@@ -30,7 +31,7 @@ import ocr_core  # noqa: E402
 import ocr_ollama  # noqa: E402
 import ocr_pipeline  # noqa: E402
 from metrics import flat, levenshtein, page_scores  # noqa: E402
-from score import LEVELS, load_truth, raw_pages  # noqa: E402
+from score import LEVELS, language_of, load_truth, raw_pages  # noqa: E402
 
 
 def char_errors(units, text):
@@ -52,9 +53,7 @@ def main():
     if not args.force and any(name != args.model for name in loaded):
         sys.exit(f"Ollama already has another model loaded ({', '.join(loaded)}): a benchmark may be "
                  "running. Try again later (or --force).")
-    checker = ocr_pipeline.SpellChecker()
-    if not checker.available:
-        sys.exit("enchant-2 and a French dictionary are needed.")
+    checkers = {}
     truth = load_truth(Path(args.corpus))
     levels = [lv for lv in LEVELS if lv in args.levels.split(",")]
     results = []
@@ -62,7 +61,12 @@ def main():
         doc, level = folder.name.rsplit("_", 1)
         if level not in levels or doc.split("_")[0] not in args.docs.split(",") or doc not in truth:
             continue
-        _pages, texts = ocr_core.build_pages(raw_pages(folder), checker.known_words)
+        pages = raw_pages(folder)
+        language = language_of(pages)
+        checker = checkers.setdefault(language.code, ocr_pipeline.SpellChecker(language))
+        if not checker.available:
+            sys.exit(f"enchant-2 and a dictionary are needed ({language.name}).")
+        _pages, texts = ocr_core.build_pages(pages, checker.known_words, language=language)
         for n, text in enumerate(texts, 1):
             units = truth[doc]["pages"][n - 1]
             unknown = checker.unknown(ocr_core.words_of(text)) or set()
@@ -72,7 +76,7 @@ def main():
                      "applied": [], "rejected": 0, "problem": None}
             corrected = text
             if words and not args.dry_run:
-                prompt = ocr_core.build_prompt(text, words)
+                prompt = ocr_core.build_prompt(text, words, language)
                 num_ctx = ocr_core.context_size_for([prompt], ocr_pipeline.NUM_PREDICT)
                 started = time.monotonic()
                 corrected, applied, rejected, problem = ocr_pipeline.correct_page(
@@ -88,7 +92,7 @@ def main():
             results.append(entry)
             verdicts = " ".join(f"{a['find']!r}→{a['replace']!r}({a['delta']:+d})" for a in entry["applied"])
             print(f"{entry['page']}: {len(words)} suspects, {entry['seconds']} s, "
-                  f"erreurs {entry['before']} → {entry['after']} {verdicts}", flush=True)
+                  f"errors {entry['before']} → {entry['after']} {verdicts}", flush=True)
     print()
     print("| level | pages | calls | CER before % | CER after % | corrections: useful / neutral / harmful "
           "| refused | s per page sent | s per page (mean) |")

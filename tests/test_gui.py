@@ -274,6 +274,17 @@ class GuiTest(unittest.TestCase):
         self.assertFalse(again.marker_check.get_active())
         self.assertEqual(again.output_folder(), target)
 
+    def test_language_of_the_documents(self):
+        window = self.window(self.pdf)
+        self.assertEqual(window.language(), "auto")
+        window.language_combo.set_active_id("en")
+        self.run_to_end(window)
+        self.assertIn("--language en", " ".join(self.runs()[0]["argv"]))
+        self.assertEqual(json.loads(ocr_app.SETTINGS_FILE.read_text())["language"], "en")
+        self.assertEqual(self.window().language(), "en", "the choice is kept")
+        ocr_app.save_settings({"settings_version": 2, "language": "xx"})
+        self.assertEqual(self.window().language(), "auto", "a language of another version")
+
     def test_existing_output_needs_confirmation(self):
         self.output.write_text("ancien")
         window = self.window(self.pdf)
@@ -518,10 +529,11 @@ class GuiTest(unittest.TestCase):
         self.assertIs(labelled["Documents to convert (_PDF or images)"], window.tree)
         self.assertIs(labelled["Output _folder"], window.beside_radio)
         self.assertIs(labelled["Forma_t"], window.format_combo)
+        self.assertIs(labelled["Lan_guage"], window.language_combo)
         self.assertIs(labelled["LLM correctio_n"], window.model_combo)
         self.assertIs(labelled["_Start OCR"], window.start_button)
         keys = [label.split("_")[1][0].lower() for label in labelled]
-        self.assertEqual(len(keys), 14)
+        self.assertEqual(len(keys), 15)
         self.assertEqual(len(keys), len(set(keys)), f"two controls share a shortcut: {sorted(keys)}")
 
     def test_dialogs_are_in_english(self):

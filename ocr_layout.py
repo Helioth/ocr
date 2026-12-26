@@ -60,6 +60,8 @@ import inspect
 import re
 import statistics
 
+from ocr_language import FRENCH
+
 # ---------------------------------------------------------------------------
 # Tunable constants.  Units: “lines” are line heights (of the line
 # concerned, or the median of the page), “chars” are character widths of
@@ -171,6 +173,11 @@ MARKER = re.compile(
 _BULLET_GLYPHS = "•·▪◦●■□○‣⁃►▶➢✓✔*+"
 # Numbered headings: “1. Objet”, “3.1 Envoi”, “2.4.1 Délais”, “A. Annexe”.
 _NUMBERED_HEADING = re.compile(r"^(?:\d{1,2}(?:\.\d{1,2}){0,3}\.?|[A-Z]\.)\s+\S")
+# A line of an English address looks like one: “14 Quay Street”.
+_STREET_ADDRESS = re.compile(
+    r"^\d{1,2}[a-zA-Z]? (?:[^\W\d_][\w'’.-]* ){1,4}(?:Street|St|Road|Rd|Lane|Ln|Avenue|Ave|Close|Drive|Dr|Way|Court|Ct"
+    r"|Place|Pl|Square|Sq|Boulevard|Blvd|Terrace|Crescent|Gardens|Grove|Row|Hill|Park|Quay|Highway|Parkway|Walk|Mews)"
+    r"\.?(?:,|$)")
 _NUMBERED_ITEM = re.compile(r"^\d{1,2}\.(?!\d)")
 _KEY_VALUE = re.compile(r"^[^\W\d_][^:]{0,30}\s?:\s")
 
@@ -223,11 +230,6 @@ class Item:
 
 
 _DOUBLED_DOT = re.compile(r"^(\d{1,3})\.\.(?=\s|$)")
-# A French article, “à” / “de” and their contractions, or “et”, is
-# always followed by a word: a full stop just after one is a speck.  Not in
-# an address (“jean.de.la”, “de.wikipedia.org”, a mail) nor after a
-# hyphen (“Prenez-les.”) or an apostrophe.
-_SPECK_AFTER_WORD = re.compile(r"(?<![\w'’.\-@/])(à|au|aux|de|des|du|la|le|les|et)\.(?!\.)(\s*)(?=(\S*))")
 _ADDRESS = re.compile(r"[@/]|\.[a-z]{2,}")
 
 
@@ -238,7 +240,7 @@ def _drop_speck_dot(match):
     return word + (space or (" " if following else ""))
 
 
-def clean_box_text(text):
+def clean_box_text(text, language=FRENCH):
     """Text of a box without impossible characters and with single spaces.
 
     Full-width signs become ASCII; “一” (CJK “one”, the shape of a dash)
@@ -246,13 +248,14 @@ def clean_box_text(text):
     multilingual and reads specks of a bad scan as ideographs.  A list
     number read with a speck as a second dot (“7..”) gets one dot, and a
     speck read as a full stop just after an article or a preposition
-    (“de.M.”, “la. liste”) is removed.
+    (“de.M.”, “la. liste”: ``speck_after_word`` of the language) is
+    removed.
     """
     text = _FULLWIDTH.sub(lambda m: chr(ord(m.group()) - 0xFEE0), str(text))
     text = text.replace("一", "–").replace("\u3000", " ")
     text = _CJK.sub("", text)
     text = _DOUBLED_DOT.sub(r"\1.", text.strip())
-    text = _SPECK_AFTER_WORD.sub(_drop_speck_dot, text)
+    text = language.speck_after_word.sub(_drop_speck_dot, text)
     return _SPACES.sub(" ", text).strip()
 
 
@@ -322,7 +325,7 @@ class PageAnalysis:
         return sum(len(i.text) for i in self.items)
 
 
-def analyse_boxes(raw):
+def analyse_boxes(raw, language=FRENCH):
     """``PageAnalysis`` of one raw page (see ``ocr_pipeline.raw_result``).
 
     ``raw``: ``texts``, ``scores``, ``boxes`` ([x1, y1, x2, y2]) and, when
@@ -357,12 +360,12 @@ def analyse_boxes(raw):
         xs, ys = [p[0] for p in points], [p[1] for p in points]
         candidates.append((str(text), float(scores[k]), min(xs), min(ys), max(xs), max(ys), inks[k]))
 
-    heights = [c[5] - c[3] for c in candidates if clean_box_text(c[0])]
+    heights = [c[5] - c[3] for c in candidates if clean_box_text(c[0], language)]
     median_height = statistics.median(heights) if heights else MIN_EXTENT
     items, dropped = [], 0
     weighted = total = 0
     for text, score, x1, y1, x2, y2, ink in candidates:
-        cleaned = clean_box_text(text)
+        cleaned = clean_box_text(text, language)
         if text.strip():
             weighted += score * len(text.strip())
             total += len(text.strip())
@@ -1134,31 +1137,35 @@ def hyphen_candidates(blocks):
     return pairs
 
 
-def _known_in_french(known_words, words):
-    """Subset of ``words`` known to the French dictionary alone, or None when
-    ``known_words`` cannot tell (it has no ``french_only`` option)."""
+def known_in_main(known_words, words):
+    """Subset of ``words`` known to the dictionary of the language of the
+    document alone, or None when ``known_words`` cannot tell (it has no
+    ``main_only`` option)."""
     try:
         parameters = inspect.signature(known_words).parameters
     except (TypeError, ValueError):
         return None
-    if "french_only" not in parameters or not words:
-        return None if "french_only" not in parameters else set()
-    return known_words(sorted(words), french_only=True)
+    if "main_only" not in parameters or not words:
+        return None if "main_only" not in parameters else set()
+    return known_words(sorted(words), main_only=True)
 
 
-def line_end_verdicts(pairs, known_words):
+def line_end_verdicts(pairs, known_words, language=FRENCH):
     """Verdicts of the dictionaries for the words cut at a line end.
 
     ``known_words(words)`` returns the subset of ``words`` that the
-    dictionaries know, or None when the check failed; with a ``french_only``
-    option, it can also tell the words of the French dictionary alone.
+    dictionaries know, or None when the check failed; with a ``main_only``
+    option, it can also tell the words of the language of the document alone.
 
-    A hyphenated cut (“seule-” / “ment”) is glued when the joined word is
-    French: the dictionaries accept any two words joined by a hyphen
+    A hyphenated cut (“seule-” / “ment”) is glued when the joined word
+    belongs to the language: the dictionaries accept any two words joined by a hyphen
     (“seule-ment”, “forte-ment”), so the hyphenated form proves nothing
     then.  It keeps its hyphen when only the hyphenated form is known
     (“porte-parole”, “rendez-vous”: “rendezvous” is English), and is
-    glued when only the joined form is known.
+    glued when only the joined form is known.  In English, a compound that
+    ends with a short word (“follow-” / “up”, “check-” / “in”:
+    ``hyphen_tails``) keeps its hyphen, although the joined form is also in
+    the dictionaries: a word is never cut before its last two letters.
     """
     words = set()
     for head, tail, hyphenated in pairs:
@@ -1166,14 +1173,16 @@ def line_end_verdicts(pairs, known_words):
     known = known_words(sorted(words)) if words else set()
     if known is None:
         return None
-    french = _known_in_french(known_words, {h + t for h, t, hyphenated in pairs if hyphenated and h + t in known})
-    if french is None:
-        french = known
+    main = known_in_main(known_words, {h + t for h, t, hyphenated in pairs if hyphenated and h + t in known})
+    if main is None:
+        main = known
     verdicts = {}
     for head, tail, hyphenated in pairs:
         joined = head + tail
-        if hyphenated:
-            verdict = ("joined" if joined in french else "compound" if f"{head}-{tail}" in known
+        if hyphenated and tail in language.hyphen_tails and f"{head}-{tail}" in known:
+            verdict = "compound"
+        elif hyphenated:
+            verdict = ("joined" if joined in main else "compound" if f"{head}-{tail}" in known
                        else "joined" if joined in known else None)
         else:
             verdict = "joined" if joined in known and head not in known else None
@@ -1206,7 +1215,8 @@ def _mark_headings(blocks, median_height):
         if _KEY_VALUE.match(text):
             continue
         ratio = statistics.median(line.h for line in block.lines) / max(MIN_EXTENT, median_height)
-        numbered = _NUMBERED_HEADING.match(text) is not None and len(block.lines) == 1
+        numbered = (_NUMBERED_HEADING.match(text) is not None and len(block.lines) == 1
+                    and not _STREET_ADDRESS.match(text))
         alone = (len(block.lines) == 1 and block.gap_before and len(words) <= LONE_HEADING_MAX_WORDS and following is not None
                  and (following.kind in ("table", "item") or len(following.lines) >= 2))
         if ratio >= HEADING_SIZE or numbered or alone:
@@ -1305,8 +1315,9 @@ _WORD_TOKEN = re.compile(r"[^\s]+")
 _LETTERS_ONLY = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
 _MIXED_TOKEN = re.compile(r"[^\W\d_]\d|\d[^\W\d_]")
 # A number that a line of the page would hold: a year, a postal code, a
-# date, an amount with its thousands separator (“3960”, “2023”, “14.03.2026”).
-_PLAUSIBLE_NUMBER = re.compile(r"(?<![\w.,'’/-])(?:\d{4}|\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,3}(?:['’ ]\d{3})+)"
+# date, an amount with its thousands separator (“3960”, “2023”, “14.03.2026”,
+# “4'850”, “4,850”).
+_PLAUSIBLE_NUMBER = re.compile(r"(?<![\w.,'’/-])(?:\d{4}|\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,3}(?:['’ ,]\d{3})+)"
                                r"(?![\w'’/-]|[.,]\d)")
 
 
@@ -1394,7 +1405,7 @@ def drop_garbled_boxes(pages, known_words):
             page.garbled.append((item.text, cause))
 
 
-def analyse_document(raw_pages, known_words=None):
+def analyse_document(raw_pages, known_words=None, language=FRENCH):
     """Pages analysed and laid out.
 
     ``known_words(words)`` returns the subset of ``words`` known to the
@@ -1402,7 +1413,7 @@ def analyse_document(raw_pages, known_words=None):
     document for the boxes that may not be text (drop_garbled_boxes), once
     for the words cut at a line end.
     """
-    pages = [analyse_boxes(raw) for raw in raw_pages]
+    pages = [analyse_boxes(raw, language) for raw in raw_pages]
     if known_words is not None:
         drop_garbled_boxes(pages, known_words)
     remove_furniture(pages)
@@ -1410,7 +1421,8 @@ def analyse_document(raw_pages, known_words=None):
         layout_page(page)
     verdicts = None
     if known_words is not None:
-        verdicts = line_end_verdicts([p for page in pages for p in hyphen_candidates(page.blocks)], known_words)
+        verdicts = line_end_verdicts([p for page in pages for p in hyphen_candidates(page.blocks)], known_words,
+                                     language)
     known = None if verdicts is None else (lambda head, tail, hyphenated: verdicts.get((head, tail, hyphenated)))
     for page in pages:
         finish_blocks(page, known)

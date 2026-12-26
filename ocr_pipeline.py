@@ -47,6 +47,7 @@ import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 import ocr_core
+import ocr_language
 import ocr_layout
 import ocr_ollama
 import ocr_system
@@ -1238,23 +1239,24 @@ def _overlap(box, other):
 
 
 class SpellChecker:
-    """Words unknown to the French and English dictionaries (enchant-2).
+    """Words unknown to the dictionaries of a document (enchant-2).
 
-    A word is "unknown" when no dictionary accepts it.  ``available`` is
-    False when enchant-2 or the French dictionary is missing.
+    ``language`` (ocr_language) gives the main dictionaries and those of the
+    other language, for its words quoted in the document.  A word is
+    "unknown" when no dictionary accepts it.  ``available`` is False when
+    enchant-2 or every main dictionary is missing.
     """
 
-    FRENCH = ("fr_CH", "fr_FR", "fr")
-    ENGLISH = ("en_US", "en_GB")
-
-    def __init__(self):
-        self.dictionaries = []
+    def __init__(self, language=ocr_language.FRENCH):
+        self.language = language
+        self.dictionaries, self.main = [], []
         if shutil.which("enchant-2"):
-            for candidates in (self.FRENCH, self.ENGLISH):
+            for candidates in language.main_dictionaries + language.other_dictionaries:
                 found = next((d for d in candidates if self._flagged(d, ["maison"]) is not None), None)
                 if found:
                     self.dictionaries.append(found)
-        if not self.dictionaries or self.dictionaries[0] not in self.FRENCH:
+        self.main = [d for d in self.dictionaries if any(d in group for group in language.main_dictionaries)]
+        if not self.main:
             self.dictionaries = []
 
     @property
@@ -1274,29 +1276,42 @@ class SpellChecker:
             return None
         return {line.strip() for line in completed.stdout.splitlines() if line.strip()}
 
-    def known_words(self, words, french_only=False):
-        """Subset of ``words`` known to at least one dictionary (to the French
-        one with ``french_only``); None if the check failed."""
+    def known_words(self, words, main_only=False):
+        """Subset of ``words`` known to at least one dictionary (to a main
+        one with ``main_only``); None if the check failed."""
         words = set(words)
-        unknown = self.unknown(words, french_only)
+        unknown = self.unknown(words, main_only)
         return None if unknown is None else words - unknown
 
-    def unknown(self, words, french_only=False):
+    def unknown(self, words, main_only=False):
         """Subset of ``words`` that no dictionary knows; None if the check failed.
 
         A word with a letter whose sign French never uses (“penșion”,
         “Dvořák”) is checked by the French dictionary alone: the English
-        one accepts such words as pieces (“pen” + “ion”)."""
-        remaining = set(words)
-        for k, dictionary in enumerate(self.dictionaries[:1] if french_only else self.dictionaries):
-            asked = remaining if k == 0 else {w for w in remaining if not ocr_core.has_foreign_sign(w)}
+        ones accept such words as pieces (“pen” + “ion”).  In an English
+        document, a compound is known when an English dictionary knows each
+        of its parts (``compound_parts``: “well-known”, not “cross-eut”)."""
+        remaining = {w for w in words if w.casefold() not in self.language.extra_words}
+        for dictionary in self.main if main_only else self.dictionaries:
+            asked = {w for w in remaining if dictionary in ocr_language.FRENCH.main_dictionaries[0]
+                     or not ocr_core.has_foreign_sign(w)}
+            if self.language.compound_parts and dictionary not in self.main:
+                asked = {w for w in asked if "-" not in w}  # “cross-eut”: “cross” and “eut” are French
             if not asked:
                 continue
-            flagged = self._flagged(dictionary, sorted(asked))
+            parts = {w: self._parts(w) for w in asked}
+            flagged = self._flagged(dictionary, sorted({part for word in parts.values() for part in word}))
             if flagged is None:
                 return None
-            remaining -= asked - flagged
+            remaining -= {w for w in asked if not flagged.intersection(parts[w])}
         return remaining
+
+    def _parts(self, word):
+        """What the dictionaries are asked for ``word``: its parts in a
+        language where they tell (``compound_parts``), else the word."""
+        if not self.language.compound_parts or "-" not in word:
+            return [word]
+        return [part for part in word.split("-") if part and part.casefold() not in self.language.extra_words]
 
 
 def correct_page(model, text, words, num_ctx, checker):
@@ -1309,7 +1324,7 @@ def correct_page(model, text, words, num_ctx, checker):
     Raises ``ocr_ollama.OllamaError`` when Ollama itself fails.
     """
     answer = ocr_ollama.generate(
-        model, ocr_core.build_prompt(text, words), schema=ocr_core.CORRECTIONS_SCHEMA,
+        model, ocr_core.build_prompt(text, words, checker.language), schema=ocr_core.CORRECTIONS_SCHEMA,
         num_ctx=num_ctx, num_predict=NUM_PREDICT, timeout=LLM_TIMEOUT,
     )
     corrections, problem = ocr_core.parse_llm_response(answer)
@@ -1660,14 +1675,15 @@ def layout_stage(job, report, engine):
     """3. Layout of the pages, text layers compared, lost list numbers read
     again, notes on each page.  Returns ``(checker, texts, removed lines)``."""
     report.stage(3, job.stages, "Laying out (columns, paragraphs, lists, tables)")
-    checker = SpellChecker()
+    language = document_language(job, report)
+    checker = SpellChecker(language)
     if not checker.available:
-        report.warn(f"Dictionaries not available ({ocr_system.install_hint('dictionaries')}): "
+        report.warn(f"{language.name} dictionary not available ({ocr_system.install_hint('dictionaries')}): "
                     "words cut at a line end are joined without a check.")
     known = checker.known_words if checker.available else None
-    analysed, texts = ocr_core.build_pages(job.raw_pages, known, markdown=job.args.markdown)
-    adopt_text_layers(job, report, known, analysed, texts)
-    analysed, texts = recover_lost_numbers(job, report, engine, known, analysed, texts)
+    analysed, texts = ocr_core.build_pages(job.raw_pages, known, markdown=job.args.markdown, language=language)
+    adopt_text_layers(job, report, checker, analysed, texts)
+    analysed, texts = recover_lost_numbers(job, report, engine, checker, analysed, texts)
     removed = [{"page": n, "text": text, "kind": kind}
                for n, page in enumerate(analysed, 1) for text, kind in page.furniture_lines]
     job.garbled = [{"page": n, "text": text, "cause": cause}
@@ -1693,14 +1709,26 @@ def layout_stage(job, report, engine):
     return checker, texts, removed
 
 
-def adopt_text_layers(job, report, known, analysed, texts):
+def document_language(job, report):
+    """Language whose rules are applied to the document: the one asked for
+    (--language), else the one its text is written in."""
+    if job.args.language != "auto":
+        return ocr_language.LANGUAGES[job.args.language]
+    language = ocr_language.detect(text for raw in job.raw_pages for text in raw.get("texts") or [])
+    report.log(f"Language of the document: {language.name} (detected).")
+    return language
+
+
+def adopt_text_layers(job, report, checker, analysed, texts):
     """Pages covered by an image that also hold a text layer: the layer is
     taken as it is (in place in ``analysed`` and ``texts``) when it agrees
     with the reading of the OCR (LAYER_AGREEMENT)."""
     markdown = job.args.markdown
+    known = checker.known_words if checker.available else None
     for n in sorted(n for n in job.compared if n <= len(job.text_pages)):
         with_layer = job.raw_pages[:n - 1] + [job.text_pages[n - 1]] + job.raw_pages[n:]
-        layer_analysed, layer_texts = ocr_core.build_pages(with_layer, known, markdown=markdown)
+        layer_analysed, layer_texts = ocr_core.build_pages(with_layer, known, markdown=markdown,
+                                                          language=checker.language)
         share = layer_agreement(layer_texts[n - 1], texts[n - 1])
         percent = format_number(100 * share).removesuffix(".0")
         if share >= LAYER_AGREEMENT:  # this page only: the others keep their reading
@@ -1717,7 +1745,7 @@ def adopt_text_layers(job, report, known, analysed, texts):
                         "the embedded text).")
 
 
-def recover_lost_numbers(job, report, engine, known, analysed, texts):
+def recover_lost_numbers(job, report, engine, checker, analysed, texts):
     """List numbers the OCR lost, read again in the margin of their list;
     returns ``(analysed, texts)``, laid out again when one is found."""
     areas = ocr_layout.lost_number_areas(analysed) if job.scanned and engine.started else []
@@ -1743,7 +1771,8 @@ def recover_lost_numbers(job, report, engine, known, analysed, texts):
         return analysed, texts
     for n in sorted({number for number, _token in recovered}):
         job.save_raw(n, job.raw_pages[n - 1])
-    return ocr_core.build_pages(job.raw_pages, known, markdown=job.args.markdown)
+    known = checker.known_words if checker.available else None
+    return ocr_core.build_pages(job.raw_pages, known, markdown=job.args.markdown, language=checker.language)
 
 
 def write_stage(job, report, texts, removed, total_applied, started):
@@ -1792,7 +1821,7 @@ def llm_step(model, texts, checker, report, work, total_stages):
     for text in texts:
         unknown = checker.unknown(ocr_core.words_of(text)) if text.strip() else set()
         suspects.append(ocr_core.suspicious_words(text, unknown or set()))
-    prompts = [ocr_core.build_prompt(t, w) for t, w in zip(texts, suspects) if w]
+    prompts = [ocr_core.build_prompt(t, w, checker.language) for t, w in zip(texts, suspects) if w]
     num_ctx = ocr_core.context_size_for(prompts, NUM_PREDICT)
     report.log(f"Words unknown to the dictionaries: {sum(len(w) for w in suspects)}; only their passages "
                f"are sent to the model (context of {num_ctx} tokens).")
@@ -1862,6 +1891,9 @@ def parse_args(argv):
     parser.add_argument("--output", help="output file (with a single input file)")
     parser.add_argument("--output-dir", help="output folder (default: the folder of each document)")
     parser.add_argument("--overwrite", action="store_true", help="replace an existing output file")
+    parser.add_argument("--language", choices=("auto", *ocr_language.LANGUAGES), default="auto",
+                        help="language of the documents, whose dictionary and rules correct the text: "
+                             "detected in each document (auto, default), French (fr) or English (en)")
     parser.add_argument("--markdown", action="store_true", help="Markdown output (.md): headings, lists, tables")
     parser.add_argument("--page-marker", choices=ocr_core.PAGE_MARKERS, default="line",
                         help="page separation: a line “=== Page n/m ===” (default), a form feed "

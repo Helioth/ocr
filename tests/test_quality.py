@@ -10,6 +10,8 @@ too.  The
 thresholds are those of bench/README.md with a margin: the test fails when
 a change makes the delivered text worse, not when it differs.
 
+The same measure is made on English documents, in tests/data/quality-en.
+
 With OCR_TESTS_PADDLE=1, an integration test also runs the real pipeline
 (PaddleOCR, a few minutes on a CPU) on a degraded page and on the same page
 upside down.  Without it, that test is skipped.
@@ -25,10 +27,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests" / "data" / "quality"
+DATA_ENGLISH = ROOT / "tests" / "data" / "quality-en"
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "bench"))
 
 import ocr_core  # noqa: E402
+import ocr_language  # noqa: E402
 from metrics import aggregate, page_scores, strip_page_markers  # noqa: E402
 
 PADDLE_PYTHON = Path(os.environ.get("OCR_PADDLE_PYTHON") or Path.home() / "paddleocr" / ".venv" / "bin" / "python")
@@ -141,6 +145,52 @@ class FrozenPagesTest(unittest.TestCase):
             for text in texts:
                 self.assertNotIn("  ", text, folder.name)
                 self.assertFalse([c for c in text if "\u2e80" <= c <= "\u9fff"], folder.name)
+
+
+class FrozenEnglishPagesTest(unittest.TestCase):
+    """English documents: three on poor pages, one on extreme ones."""
+
+    @classmethod
+    def setUpClass(cls):
+        words = json.loads((DATA_ENGLISH / "dictionary.json").read_text(encoding="utf-8"))
+        known, main = set(words["known"]), set(words["main"])
+        cls.pages, cls.fixes = {}, {}
+        for folder in sorted((DATA_ENGLISH / "raw").iterdir()):
+            doc, level = folder.name.rsplit("_", 1)
+            truth = json.loads((DATA_ENGLISH / "truth" / f"{doc}.json").read_text(encoding="utf-8"))
+            raw = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("page-*.json"))]
+            language = ocr_language.detect(text for page in raw for text in page["texts"])
+            assert language is ocr_language.ENGLISH, folder.name
+            analysed, texts = ocr_core.build_pages(
+                raw, lambda words, main_only=False: {w for w in words if w in (main if main_only else known)},
+                language=language)
+            for n, text in enumerate(texts, 1):
+                units = truth["pages"][n - 1]
+                cls.pages[(folder.name, n)] = page_scores(units, text, truth["footers"][n - 1])
+                cls.fixes[(folder.name, n)] = (analysed[n - 1].word_fixes, " ".join(units))
+
+    def test_characters_and_order(self):
+        poor = aggregate([s for (name, _n), s in self.pages.items() if name.endswith("_fort")])
+        self.assertLessEqual(poor["CER"], 0.013, "1.3.0 measured 0.96 %, half of it for a header printed once")
+        self.assertLessEqual(poor["WER"], 0.045, "1.3.0 measured 3.1 %")
+        for key, scores in self.pages.items():
+            header = key == ("EC_letter_fort", 2)  # printed on this page only: nothing tells it from the text
+            self.assertLessEqual(scores["char_errors"] / scores["ref_chars"], 0.07 if header else 0.03, key)
+            self.assertGreaterEqual(scores["lcs"] / scores["common"], 0.98, key)
+            self.assertEqual((scores["footers_left"], scores["cut_words"]), (int(header), 0), key)
+
+    def test_structure(self):
+        result = aggregate(list(self.pages.values()))
+        self.assertGreaterEqual(result["brk_recall"], 0.97)
+        self.assertGreaterEqual(result["brk_prec"], 0.95)
+
+    def test_every_correction_gives_a_word_of_the_document(self):
+        corrections = 0
+        for key, (fixes, truth) in self.fixes.items():
+            for wrong, right in fixes:
+                self.assertIn(right, truth, f"{key}: {wrong} → {right}")
+                corrections += 1
+        self.assertGreaterEqual(corrections, 8)
 
 
 @unittest.skipUnless(os.environ.get("OCR_TESTS_PADDLE") == "1", "set OCR_TESTS_PADDLE=1 to run PaddleOCR (minutes)")

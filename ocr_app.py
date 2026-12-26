@@ -35,6 +35,7 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango  # noqa: E402
 
 import ocr_core  # noqa: E402
+import ocr_language  # noqa: E402
 import ocr_ollama  # noqa: E402
 import ocr_update  # noqa: E402
 from ocr_version import APP_NAME, APP_VERSION, REPOSITORY  # noqa: E402
@@ -363,7 +364,8 @@ class OcrWindow(Gtk.Window):
 
         self.format_combo = Gtk.ComboBoxText()
         self.format_combo.append("txt", "Text (.txt)")
-        self.format_combo.append("md", "Markdown (.md): headings, lists and tables marked up")
+        self.format_combo.append("md", "Markdown (.md)")
+        self.format_combo.set_tooltip_text("In Markdown, the headings, the lists and the tables are marked up.")
         self.format_combo.set_active_id("md" if self.settings.get("markdown") else "txt")
         self.format_combo.connect("changed", lambda *_: self._options_changed())
         self.marker_check = Gtk.CheckButton.new_with_mnemonic("_Mark the start of each page")
@@ -375,6 +377,21 @@ class OcrWindow(Gtk.Window):
         format_box.pack_start(self.marker_check, False, False, 0)
         grid.attach(self._label("Forma_t", self.format_combo), 0, 1, 1, 1)
         grid.attach(format_box, 1, 1, 2, 1)
+
+        # On the same row: the window must stay usable on a screen 768 pixels high.
+        self.language_combo = Gtk.ComboBoxText()
+        self.language_combo.append("auto", "Automatic")
+        for code, language in ocr_language.LANGUAGES.items():
+            self.language_combo.append(code, language.name)
+        self.language_combo.set_active_id("auto")
+        self.language_combo.set_active_id(self.settings.get("language") or "auto")  # kept if unknown
+        self.language_combo.set_tooltip_text(
+            "Language of the documents, French or English. Its dictionary and its rules join the words cut at a "
+            "line end and correct the misread ones; the recognition itself is the same for both.\n"
+            "“Automatic” detects it in each document. Choose it yourself when the text is very short (a label, "
+            "a plan).")
+        format_box.pack_end(self.language_combo, False, False, 0)
+        format_box.pack_end(self._label("Lan_guage", self.language_combo), False, False, 0)
 
         self.text_layer_check = Gtk.CheckButton.new_with_mnemonic(
             "Use the text _embedded in born-digital PDFs (exact and immediate) instead of the OCR")
@@ -499,6 +516,10 @@ class OcrWindow(Gtk.Window):
 
     def markdown(self):
         return self.format_combo.get_active_id() == "md"
+
+    def language(self):
+        """Language chosen for the documents: “auto”, “fr” or “en”."""
+        return self.language_combo.get_active_id()
 
     def output_folder(self):
         """Chosen output folder, or None for “next to each document”."""
@@ -840,7 +861,7 @@ class OcrWindow(Gtk.Window):
             # "None" imposed by an unreachable Ollama is not a choice to remember.
             self.settings["last_model"] = model
         self.settings.update({"markdown": self.markdown(), "page_markers": self.marker_check.get_active(),
-                              "use_text_layer": self.text_layer_check.get_active(),
+                              "use_text_layer": self.text_layer_check.get_active(), "language": self.language(),
                               "output_mode": "folder" if self.folder_radio.get_active() else "beside"})
         if self.output_folder():
             self.settings["output_folder"] = str(self.output_folder())
@@ -855,6 +876,8 @@ class OcrWindow(Gtk.Window):
                    "--text-layer", "auto" if self.text_layer_check.get_active() else "ignore"]
         if self.markdown():
             options.append("--markdown")
+        if self.language() != "auto":
+            options += ["--language", self.language()]
         options += ["--model", model] if model else ["--no-llm"]
         self.batch = {"plan": collections.deque((path, output, None) for path, output in plan),
                       "count": len(plan), "finished": 0, "started": time.monotonic(),

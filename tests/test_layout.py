@@ -695,8 +695,8 @@ class LineEndTest(unittest.TestCase):
             parts = word.split("-")
             return word in dictionary or (len(parts) > 1 and all(p in dictionary for p in parts))
 
-        def known(words, french_only=False):
-            return {w for w in words if accepted(w, french) or (not french_only and accepted(w, english))}
+        def known(words, main_only=False):
+            return {w for w in words if accepted(w, french) or (not main_only and accepted(w, english))}
 
         lines = ["Il vient seule-", "ment pour la jour-", "née et sou-", "vent le porte-", "parole et la grand-",
                  "mère pour un rendez-", "vous chaque après-", "midi, forte-", "ment."]
