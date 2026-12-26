@@ -40,7 +40,11 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from corpus_content import DOCUMENTS  # noqa: E402
+import corpus_content  # noqa: E402
+import corpus_content_en  # noqa: E402
+
+DOCUMENTS = {"fr": corpus_content.DOCUMENTS, "en": corpus_content_en.DOCUMENTS}
+HYPHENATION = {"fr": "hyph_fr_CH.dic", "en": "hyph_en_US.dic"}
 
 DPI = 300
 W, H = 2480, 3508
@@ -101,17 +105,18 @@ def measure(font, text):
 
 
 _PATTERNS = None
+language = "fr"  # of the documents being drawn (main)
 
 
 def liang_points(word, left=2, right=3):
-    """Hyphenation points of ``word`` (Liang patterns of hyph_fr_CH.dic):
+    """Hyphenation points of ``word`` (Liang patterns of HYPHENATION):
     indices where it may be cut, at least ``left`` letters from its start and
     ``right`` from its end.  Words with digits, capitals inside or a hyphen
     are not cut."""
     global _PATTERNS
     if _PATTERNS is None:
         _PATTERNS = {}
-        lines = Path("/usr/share/hyphen/hyph_fr_CH.dic").read_text(encoding="utf-8").splitlines()
+        lines = Path("/usr/share/hyphen", HYPHENATION[language]).read_text(encoding="utf-8", errors="replace").splitlines()
         for line in lines[lines.index("NEXTLEVEL") + 1:] if "NEXTLEVEL" in lines else lines[1:]:
             line = line.strip()
             if not line or line.startswith("%") or "-" in line or line.isupper():
@@ -506,16 +511,17 @@ LEVELS = {
                          sp=0.0, bleed=0.25, jpeg=40, binarize=None),
 }
 # Levels produced for some documents only (the documents of OCR 1.1.1 have no “léger” level).
-LEVEL_DOCS = {"tourne": {"A_directive"},
+LEVEL_DOCS = {"tourne": {"A_directive"},  # and of the English documents (E…): extreme and show-through once each
               "leger": {"A_directive", "B_proces_verbal", "C_note_interne", "D_lettre"},
-              "extreme": {"A_directive", "D_lettre", "L_reglement", "N_rapport", "O_journal"},
-              "transparence": {"C_note_interne", "M_rapport", "N_rapport"}}
+              "extreme": {"A_directive", "D_lettre", "L_reglement", "N_rapport", "O_journal", "EA_policy"},
+              "transparence": {"C_note_interne", "M_rapport", "N_rapport", "EC_letter"}}
 # Per-document overrides at the strong level: B and K are binarised photocopies,
 # C has its second page scanned upside down.
 OVERRIDES = {
     ("B_proces_verbal", "fort"): dict(binarize=0.74, jpeg=None),
     ("C_note_interne", "fort"): dict(rotate_pages={2: 180}),
     ("K_bulletin", "fort"): dict(binarize=0.70, jpeg=None, dpi=200),
+    ("EB_minutes", "fort"): dict(binarize=0.74, jpeg=None),
 }
 
 
@@ -574,14 +580,17 @@ def degrade(gray, other, params, rng):
 
 
 def main():
+    global language
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default=str(Path(__file__).resolve().parent / "corpus"))
+    parser.add_argument("--language", choices=sorted(DOCUMENTS), default="fr", help="language of the documents")
     args = parser.parse_args()
+    language = args.language
     out = Path(args.out)
     for sub in ("clean", "truth", "img", "pdf"):
         (out / sub).mkdir(parents=True, exist_ok=True)
 
-    for d_index, doc in enumerate(DOCUMENTS):
+    for d_index, doc in enumerate(DOCUMENTS[language]):
         pages, footers = Layout(doc).render()
         name = doc["name"]
         truth = {"name": name, "pages": [p.units for p in pages], "footers": footers}
