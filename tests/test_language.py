@@ -101,6 +101,10 @@ class EnglishRulesTest(unittest.TestCase):
         pairs = [("docu", "ment", True), ("well", "known", True), ("follow", "up", True), ("part", "time", True)]
         verdicts = ocr_layout.line_end_verdicts(pairs, known, ENGLISH)
         self.assertEqual([verdicts[p] for p in pairs], ["joined", "compound", "compound", "compound"])
+        lost = [("cut", "ting", False), ("the", "claims", False)]  # hyphen lost: “cut” is a word, “ting” is not
+        verdicts = ocr_layout.line_end_verdicts(lost, lambda words, main_only=False: known(words) | ({"cutting"} & set(words)),
+                                                ENGLISH)
+        self.assertEqual([verdicts[p] for p in lost], ["joined", None])
 
     def test_ordinals(self):
         cases = {
@@ -109,7 +113,7 @@ class EnglishRulesTest(unittest.TestCase):
             "2lst May and May 2Oth": "21st May and May 20th",
             "the 3lst": "the 31st",
             "From May ist the library": "From May 1st the library",
-            "in the 196os and the I990s": "in the 1960s and the 1990s",
+            "in the 196os, the 19sos and the I990s": "in the 1960s, the 1950s and the 1990s",
         }
         for text, expected in cases.items():
             self.assertEqual(ocr_core.repair_ordinals(text)[0], expected)
@@ -184,7 +188,7 @@ class RealEnglishDictionariesTest(unittest.TestCase):
                                                        language=ENGLISH)[0], [f"see the {right} here"])
 
     def test_words_cut_at_a_line_end(self):
-        cases = {("docu", "ment"): "joined", ("employ", "ees"): "joined", ("organi", "sation"): "joined",
+        cases = {("docu", "ment"): "joined", ("employ", "ees"): "joined", ("organi", "zation"): "joined",
                  ("with", "out"): "joined", ("follow", "up"): "compound", ("well", "known"): "compound",
                  ("flat", "rate"): "compound"}
         pairs = [(head, tail, True) for head, tail in cases]

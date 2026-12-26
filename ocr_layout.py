@@ -60,7 +60,7 @@ import inspect
 import re
 import statistics
 
-from ocr_language import FRENCH
+from ocr_language import ENGLISH, FRENCH
 
 # ---------------------------------------------------------------------------
 # Tunable constants.  Units: “lines” are line heights (of the line
@@ -1185,7 +1185,9 @@ def line_end_verdicts(pairs, known_words, language=FRENCH):
             verdict = ("joined" if joined in main else "compound" if f"{head}-{tail}" in known
                        else "joined" if joined in known else None)
         else:
-            verdict = "joined" if joined in known and head not in known else None
+            # In English a first piece is often a word (“neigh” / “bouring”): an unknown second piece tells too.
+            cut = head not in known or (language is ENGLISH and tail not in known)
+            verdict = "joined" if joined in known and cut else None
         verdicts[(head, tail, hyphenated)] = verdict
     return verdicts
 

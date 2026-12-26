@@ -141,9 +141,9 @@ _MONTHS = ("january|february|march|april|may|june|july|august|september|october|
 _ORDINAL = re.compile(r"(?<![\w'’.,/:-])([0-9lIiSOo]{1,3})(st|nd|rd|th)(?![\w'’-])")
 _ORDINAL_BEFORE = re.compile(rf"(?<![\w'’-])(?:the|{_MONTHS})\.? $", re.IGNORECASE)
 _ORDINAL_AFTER = re.compile(rf" (?:of|{_MONTHS})(?![\w'’-])", re.IGNORECASE)
-_LETTERS_TO_DIGITS = str.maketrans("lIiSOo", "111500")
-# English decades (“the 196os”, “the I990s”): their “s” is no digit.
-_DECADE = re.compile(r"(?<![\w'’.,/:-])([1lIi][5-9]|2[0oO])([0-9oO])[0oO]s(?![\w'’-])")
+_LETTERS_TO_DIGITS = str.maketrans("lIiSsOo", "1115500")
+# English decades (“the 196os”, “the I990s”, “the 19sos”): their last “s” is no digit.
+_DECADE = re.compile(r"(?<![\w'’.,/:-])([1lIi][5-9]|2[0oO])([0-9oOsS])[0oO]s(?![\w'’-])")
 
 
 def _ordinal_suffix(number):
