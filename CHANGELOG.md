@@ -1,148 +1,75 @@
-# Historique des versions — OCR
+# Changelog
 
-## 1.1.5 — 22 décembre 2026
+The versions before 1.2.0 were written for private use, with a French interface. Their entries are summarised here; the measurements are in `bench/README.md` and the original notes, in French, are in the Git history.
 
-Sixième audit de fond : les débuts de phrase courts mal lus sont de nouveau réparés, sans toucher aux noms.
+## 1.2.0 — 2026-12-26
 
-- **Débuts de phrase courts.** La 1.1.4, pour protéger les noms, ne corrigeait plus un mot à majuscule de moins de 7 lettres qu'en changeant un accent. Les débuts de phrase courts mal lus restaient donc tels quels (« Depuls », « Mals », « Puls », « Ainsl », « Cecl », « Enfln »), alors que la 1.1.3 les corrigeait.
-  - Un mot à majuscule qui commence une phrase continuant par une minuscule ou un chiffre peut maintenant devenir, quelle que soit sa longueur, un mot grammatical d'une liste fermée : adverbes, conjonctions, prépositions, pronoms, déterminants (« mais », « puis », « depuis », « ainsi », « aussi », « ceci », « cela », « enfin », « selon », « voici »…).
-  - Exemples : « Volci le rapport » → « Voici le rapport », « Dcpuis mars » → « Depuis mars ».
-  - Les autres mots courts gardent la règle des noms : « Paln a signé » reste, bien que « pain » soit français.
-  - Toutes les protections de la 1.1.4 restent : un seul sens possible, dictionnaire français seulement, décision à chaque occurrence.
-  - En contrepartie, un nom qui ne diffère d'un de ces mots que par une confusion de l'OCR, en tête d'une phrase qui continue en minuscules, devient ce mot : « Elie a présenté le budget » → « Elle a présenté le budget ». Le nom reste intact si le document le cite aussi ailleurs (« M. Elie », « Elie Meier ») ou si le dictionnaire le connaît (« Simon », « Pius »).
-- **Accent étranger dans un titre.** Un mot à majuscule d'au moins 7 lettres dont les seuls signes étrangers sont des accents au-dessus d'une voyelle que le français accentue aussi (« á », « í », « ó », « ú ») prend l'accent français, où qu'il soit, quand le mot obtenu est français : c'est un nom commun dans un titre (« le fonds Hópitaux » → « le fonds Hôpitaux »). Un nom garde son accent (« Martínez », « Ibáñez »).
-- **Vérifications.**
-  - Les 278 noms étrangers de mes mesures restent tels quels, qu'ils soient seuls, en tête de phrase, dans une liste, après un titre ou au milieu d'une phrase ; seul « pošta » en minuscules change, comme en 1.1.4.
-  - Sur les 80 pages du banc, aucune page ne change.
+First public version. The text produced is the same as with 1.1.5, byte for byte, on the documents compared.
 
-## 1.1.4 — 22 décembre 2026
+- **English everywhere.** Window, messages, logs, command-line help, installer and documentation are in English. OCR remains made for documents in French: recognition, dictionaries, typography and the LLM prompt have not changed.
+- **Other distributions.** The advice shown when a package is missing now uses the names and the command of the distribution in use: apt, dnf, pacman or zypper. On another system the package is described in plain words.
+- **Numbers and dates.** Decimal point in the messages, dates as 2026-12-26.
+- **Log files renamed.** `~/.cache/ocr/last-run.log` for the window and `~/.cache/ocr/command-line.log` for the command line. The files with the former French names are no longer written and can be deleted.
+- **Project.** MIT licence, contribution guide, security policy, and automatic tests on several distributions.
 
-Cinquième audit de fond : les noms étrangers ne sont plus changés en mots ordinaires, les lignes imprimées en gris clair ne sont plus écartées comme verso, le lanceur parallèle des tests ne perd plus de test en silence, le banc ne présente plus une lecture reprise du cache comme une vitesse.
+## 1.1.5 — 2026-12-22
 
-- **Noms étrangers.** La 1.1.3 changeait des noms en mots ordinaires : « Bašić » → « Basic », « Mušić » → « Music », « Siniša » → « Sinisa », « Țara » → « Tara », « Bär » → « Bar », « Mörel » → « Morel », même après « Mme ». Tout mot à majuscule qui portait un signe étranger au français était modifiable, à toutes ses occurrences d'un coup ; et quand le dictionnaire français ne connaissait aucune forme, n'importe quel dictionnaire servait, d'où les mots anglais « Basic » et « Music ». Rectificatif : le CHANGELOG de la 1.1.3 annonçait une correction « vers le mot du dictionnaire français », ce qui était faux dans ce cas.
-  - Désormais, un mot à majuscule, avec ou sans signe étranger, n'est corrigé que là où il commence une phrase qui continue par une minuscule ou un chiffre. La décision se prend occurrence par occurrence : après « Mme », dans une liste, une colonne ou au milieu d'une phrase, il reste.
-  - Il n'est corrigé que vers un mot du dictionnaire français, jamais vers un autre dictionnaire.
-  - Au-delà d'un accent, il lui faut au moins 7 lettres. Mesure : sur 240 noms étrangers, les 14 qui font un mot français une fois leurs signes retirés ont tous 6 lettres ou moins.
-  - Dans un mot à majuscule, la lettre voisine d'un signe n'est corrigée que si ce signe est dessous, donc une tache : la 1.1.3 faisait de « Martínez » « Marginez », même après « M. ».
-  - « ä » et « ö » ne comptent plus comme des lettres françaises.
-  - Exemples : « Ębviron 300 personnes » → « Environ 300 personnes » et « Pęndant la séance » → « Pendant la séance » ; « Siniša a signé », « Mme Bašić », « Mörel, le 3 mars » restent tels quels. Un « Comíté » au milieu d'une phrase n'est plus corrigé : c'est la règle des noms.
-  - Les mots en minuscules tachés restent corrigés (« přivé », « votrę », « penșion », « ębviron »).
-  - Limite : un mot étranger en minuscules dont les lettres nues font un mot français change encore (« la pošta » → « la posta »).
-  - Sur les 80 pages du banc, aucune page ne change.
-- **Lignes grises imprimées.** La 1.1.3 écartait comme « verso » toute ligne mal lue à l'encre pâle, dont de vraies lignes imprimées en gris clair : un en-tête avec adresse et téléphone, une ligne en allemand. Une ligne pâle reste maintenant quand elle a l'air imprimée : la moitié de ses mots au moins sont des noms (majuscule puis minuscules), ou elle porte un nombre plausible sans mot qui mêle lettres et chiffres. Le texte du verso lu en miroir n'a ni l'un ni l'autre. Sur le banc, les 23 lignes écartées sont les mêmes qu'en 1.1.3 et la transparence reste à 1,03 % de caractères faux.
-- **Tests : aucun test perdu en silence.** `tests/parallel.py` vérifie que chaque processus lance exactement les tests qu'il a reçus et finit par le résumé de unittest ; sinon la suite échoue et nomme le processus. Avant, un test qui terminait son processus (`os._exit(0)`) emportait les tests suivants, et la suite affichait « OK ». Un module ignoré en entier (`unittest.SkipTest` à l'import) compte comme un test ignoré, comme en un seul processus ; il faisait échouer la suite. Testé sur une suite factice (`test_parallel.py`).
-- **Banc : le cache n'est plus pris pour une vitesse.**
-  - Quand le cache des résultats de PaddleOCR est allumé, l'événement `done`, `run.json` et le résultat brut de chaque page disent ce qu'il a servi (`paddle_cache` : images reprises, images lues par PaddleOCR).
-  - `run_tool.py`, `collect_raw.py` et `score.py` affichent alors « cache » au lieu des secondes par page ; sans cache, rien ne change.
-  - La clé du cache couvre aussi les fichiers des modèles (chemin, taille et date dans `~/.paddlex/official_models`) et la liste des champs gardés ; le format passe à 2, et les entrées de la 1.1.3 sont relues une fois.
-  - Un résultat repris du cache refuse, avec un message clair, tout champ qu'il ne garde pas, au lieu de le lire comme absent.
-  - Le jeu rapide lu sans cache par la 1.1.3, puis par la 1.1.4 en remplissant le cache (4 min 11 s) et depuis le cache plein (8 s), donne des textes, un journal et des résultats bruts identiques.
-- **Non traité.** « Salle 4 O12 » devient « Salle 4 012 » : une lettre en tête d'un groupe de trois, après un nombre, est lue comme un chiffre, par la même règle que « 384 I20 » → « 384 120 ». C'est une remarque de l'audit, non exigée.
+- **Short sentence starts repaired again.** A capitalised word that starts a sentence can become a grammatical word of a closed list, whatever its length: “Volci le rapport” → “Voici le rapport”, “Dcpuis mars” → “Depuis mars”. In return, a name one OCR confusion away from such a word is changed at that place (“Elie a présenté” → “Elle a présenté”), unless the document has it elsewhere or the dictionary knows it.
+- **Foreign accent in a title.** A capitalised word of at least 7 letters takes the French accent when the result is a French word: “le fonds Hópitaux” → “le fonds Hôpitaux”. Names keep theirs (“Martínez”).
 
-## 1.1.3 — 22 décembre 2026
+## 1.1.4 — 2026-12-22
 
-Quatrième audit de fond : le point des abréviations de nouveau respecté, aucune vraie ligne écartée comme « illisible », listes, codes, signes étrangers et pieds de page mieux traités, une série de l'interface qui pouvait rester bloquée ; banc de mesure et tests nettement plus rapides.
+- **Foreign names are no longer changed into ordinary words.** Version 1.1.3 turned “Bašić” into “Basic” and “Mušić” into “Music”. A capitalised word is now corrected only where it starts a sentence, only towards a French word, and beyond an accent only from 7 letters.
+- **Lines printed in pale grey are kept.** A pale line that looks printed (names, a plausible number) is no longer taken for the other side of the sheet.
+- **Tests.** The parallel runner checks that every process ran exactly the tests it was given. Before, a test that ended its process took the following ones with it, and the suite still said “OK”.
+- **Bench.** Results taken from the cache are no longer shown as a reading speed.
+- **Known limit.** “Salle 4 O12” becomes “Salle 4 012”.
 
-- **Abréviations.** La 1.1.2 retirait le point d'une abréviation suivie d'une minuscule, sur toute page lue par l'OCR (« etc. et » → « etc et », « Montant max. autorisé », « le 12 sept. prochain », « l'éd. originale ») : la liste des abréviations était définie deux fois dans le code, et la seconde, celle des abréviations après lesquelles une majuscule ne commence pas une phrase (« M. Piguet »), remplaçait la première. Le CHANGELOG de la 1.1.2 affirmait le contraire, à tort. Les deux listes sont séparées et la liste des abréviations compte 112 entrées (mois abrégés, max., min., hab., gr., lu. à di., fin., cons., éd., dép., mio., mia., resp.…). Un point collé entre deux mots connus n'est retiré que si l'un d'eux, ou le mot qui les précède, est un mot-outil (« la », « de », « sur »…) : « sur la terrasse.couverte » → « sur la terrasse couverte », mais « le fichier budget.final » reste. Un test vérifie qu'aucun nom n'est défini deux fois au niveau d'un module ; un autre passe 35 phrases dont les points doivent rester, et les phrases tachées, au vrai dictionnaire (il est ignoré si le dictionnaire n'est pas installé).
-- **Lignes écartées.** La 1.1.2 écartait de vraies lignes lues avec peine, faute de mot connu des dictionnaires : une adresse, une ligne en allemand ou en italien, une liste de noms, une référence. L'encre de chaque ligne est maintenant mesurée dans l'image (le gris de ses traits les plus sombres, rapporté au papier) : une ligne lue avec une assurance de moins de 0,80, presque sans mot connu, n'est écartée que si son encre est pâle, moins de la moitié de celle des lignes bien lues de la page. C'est le verso vu par transparence : sur le banc, ses lignes ont 0,15 à 0,37 de l'encre de la page ; les lignes du recto lues avec moins de 0,80 d'assurance en ont au moins 0,92, pâlies ou non, sauf un « 7 » isolé (0,61). Sans mesure d'encre, seule une ligne d'au moins deux mots dont la moitié mêlent lettres et chiffres (« a505 1uo9 e9tmo19.2 »), sans nombre plausible (année, code postal, date, montant), est écartée. Le journal donne le texte de chaque ligne écartée et sa raison (« Page 2 : 2 lignes écartées, texte du verso vu par transparence (encre pâle, aucun mot connu) : « … » ; « … ». »), et le résultat JSON les liste (`garbled`). Sur les pages à transparence du banc : 1,87 % → 1,03 % de caractères faux, parce que les lignes pâles que la 1.1.2 gardait, dont les fragments d'un mot (« as1iima4 », « sose », « NONETNE »), sont maintenant écartées ; les 23 lignes écartées sur les 80 pages n'ont aucun mot en commun avec le texte vrai.
-- **Interface : série bloquée.** Quand une seconde lecture rétablissait un numéro de liste perdu (« 4. »), le résultat du document donnait le texte du numéro à la place du nombre de numéros de page retirés ; l'interface ne pouvait pas en faire le résumé, et la série ne passait pas au document suivant ni ne se terminait. Le nombre est de nouveau un nombre.
-- **Listes.** Un paragraphe qui suit une liste à retrait suspendu (« a) », « b) » sur deux lignes, la suite en retrait) n'est plus rattaché au dernier élément quand celui-ci tient sur une ligne : la ligne qui commence à la marge des marqueurs sans en être un ferme la liste. Une tache lue comme une puce au début d'une ligne qui continue la phrase (« instal- » puis « • lations arrivent… ») est retirée : le mot est recollé et le paragraphe continue.
-- **Codes et nombres.** Une lettre en tête d'un code n'est plus prise pour un chiffre : « Classe I1 et I2 », « Salle O12 », « Modèle i10 », « ISO9001 » restent tels quels. Elle l'est encore dans un nombre d'au moins quatre caractères (« I402 » → « 1402 ») et à côté d'un groupe de trois chiffres, comme dans un tableau (« 384 I20 » → « 384 120 », « I01 210 » → « 101 210 ») ; les lettres en fin de nombre (« 12O » → « 120 ») et les dates (« 2o.o3.2o26 » → « 20.03.2026 ») restent corrigées.
-- **Signes étrangers au français.** Un mot qui porte un signe que le français n'emploie pas (« penșion », « přivé », « votrę », « natureļs », « oú ») est lu comme le mot du dictionnaire français où cette lettre est nue ou porte un accent français : un signe au-dessus de la lettre est un accent mal lu, et l'accent français est préféré (« oú » → « où », « clótures » → « clôtures ») ; un signe au-dessous est une tache (« nę » → « ne », « penșion » → « pension ») ; dans un mot d'au moins 5 lettres, la lettre voisine du signe peut aussi être corrigée (« ębviron » → « environ »). Pour ces mots, le dictionnaire anglais n'est pas consulté (il accepte « penșion »). Les noms étrangers bien écrits restent (« Dvořák », « Łódź », « Đoković »).
-- **Pied reconnu à son numéro.** Une ligne à l'écart au bord de la page dont la première ou la dernière cellule est le numéro de la page (la règle qui retire le pied d'un document d'une seule page) n'est retirée que si le reste a l'air d'un titre courant : un tiret entouré d'espaces ou une année (« L'Écho de la Vallée – janvier 2027   1 »), sans « : » ni cellule de chiffres. « Nombre d'exemplaires remis 1 », « Annexes 1 », « Total 12 1 », « Signature : 1 » et, en page 2, « Nombre de pièces jointes 2 » restent.
-- **Code.** Les seuils de la mise en page sont des constantes nommées, avec la mesure qui les justifie (un test vérifie qu'aucun seuil décimal n'est en dur dans les fonctions de `ocr_layout.py`). La recherche des en-têtes et pieds de page (`remove_furniture`) et le traitement d'un document (`run`) sont découpés en étapes de moins de 60 lignes ; rejoués sur les 80 pages du banc (texte simple et Markdown), ces découpages ne changent pas un octet des textes ni du journal, durées mises à part ; dans le résultat JSON, seul change le nombre de numéros de page corrigé ci-dessus. La description du module de mise en page est à jour.
-- **Banc de mesure.** Le « jeu rapide » : cinq pages qui réunissent les difficultés du corpus (page tournée, liste dont les numéros sont relus, colonne étroite, transparence, chiffres anciens, filtre médian), lues par défaut par `run_tool.py` et `collect_raw.py` (`--all` pour les 80 pages) : 4 minutes au lieu d'une heure, 8 secondes quand PaddleOCR a déjà lu ces pages. Un cache des résultats de PaddleOCR, outil de mesure éteint par défaut dans l'outil (variable `OCR_PADDLE_CACHE`), allumé par défaut par ces deux scripts (`--no-cache` pour tout relire) : la clé couvre les octets de l'image, les options, les réglages et les versions de PaddleOCR ; le texte, le journal et le résultat JSON sont identiques avec et sans cache (vérifié sur le jeu rapide). `add_ink.py` ajoute la mesure de l'encre aux résultats bruts collectés avant la 1.1.3. Sur les 80 pages (mise en page rejouée) : 0,93 % → 0,87 % de caractères faux ; aucune page n'a plus de caractères faux qu'en 1.1.2.
-- **Tests.** `run_tests.sh` répartit la suite entre 4 processus (`OCR_TESTS_JOBS` pour en changer) : 255 tests en 30 s environ, contre 64 s pour les 232 tests de la 1.1.2 passés l'un après l'autre. Le test de parité avec le script V5 lançait le programme du script dans un processus à part pour chacune de ses 150 pages ; il le fait pour 3 d'entre elles et exécute le même programme dans le processus du test pour les autres, avec les mêmes comparaisons : 3,5 s → 0,3 s.
-- **Non traité.** Le filtre médian peut changer un « ; » en « : » sur une photocopie en petits caractères (remarque de l'audit, non exigée) : c'est dit dans le README, le seuil n'a pas changé.
+## 1.1.3 — 2026-12-22
 
-## 1.1.2 — 22 décembre 2026
+- **The dot of abbreviations is kept.** Version 1.1.2 removed it before a lower-case letter (“etc. et” → “etc et”), contrary to what its notes said.
+- **Dropped lines.** The ink of each line is measured. Only pale lines without known words are dropped; addresses, lines in another language and lists of names stay. The log gives the text of each dropped line and the reason. Strong show-through: 1.87% → 1.03% of wrong characters.
+- **Batch that could stay blocked.** Restoring a lost list number no longer stops the following documents.
+- **Lists, codes, foreign signs, footers.** “ISO9001” and “Salle O12” stay as they are, “penșion” → “pension”, “Annexes 1” is no longer taken for a footer.
+- **Bench and tests.** Quick set of five pages (4 minutes instead of an hour), cache of the PaddleOCR results, test suite in 4 processes. Whole bench: 0.93% → 0.87%.
 
-Troisième audit de fond : moins de texte altéré sur les scans abîmés (filtre médian, transparence recto-verso, chiffres anciens, points parasites), mots coupés, colonnes étroites et listes mieux rendus, messages plus justes.
+## 1.1.2 — 2026-12-22
 
-- **Pages très bruitées nettoyées avant la lecture.** Chaque page est mesurée avant PaddleOCR (moins d'une seconde) : le grain du papier, à l'échelle des traits des lettres, et les points isolés d'une photocopie noir et blanc. Une page très bruitée (scan à 150 DPI avec grain, taches et forte compression, photocopie tachetée) passe par un filtre médian 3 × 3 (un PDF comme un fichier image, celui-ci pris à la résolution inscrite dans le fichier), et le journal le dit (« image très bruitée (grain 4,0, …), nettoyée au préalable par un filtre médian 3 × 3 »). Sur le banc, le filtre fait passer les pages extrêmes de 7,6 % à 4,9 % de caractères faux, et les pages fortes de 0,80 % à 0,77 %. Les pages propres, moyennes et les pages avec transparence ne sont pas filtrées : le filtre n'y gagne presque rien et amincit les lettres d'une page en JPEG avec transparence.
-- **Transparence recto-verso.** Le texte du verso vu à travers le papier, que PaddleOCR lit en miroir (« 29nnoz19q 29b 39vs »), est écarté : une ligne lue avec peu d'assurance dont les mots sont presque tous inconnus des dictionnaires (un mot seul reste : ce peut être un nom). Sur les pages du banc à forte transparence : 8,8 % → 1,9 % ; aucune autre page ne change. Le journal compte ces lignes.
-- **Mots coupés en fin de ligne.** Quand les deux morceaux sont des mots (« forte- ment », « seule- ment »), le trait d'union était gardé dans 20 % des coupures réelles. Le mot recollé est maintenant préféré dès que le dictionnaire français le connaît ; le trait d'union n'est gardé que pour un mot composé (« porte-parole », « week-end », « Jean-Pierre »). Sur 1 519 coupures typographiques réelles : 0,3 % de traits d'union gardés à tort (cinq mots anglais), et les 14 composés gardés.
-- **Chiffres anciens (Garamond, Georgia).** Les lettres lues pour des chiffres dans un nombre sont corrigées : « 2o2s » → « 2025 », « 53o » → « 530 », « I402 » → « 1402 », « 212 ooo » → « 212 000 », « 2 6oo » → « 2 600 », « 1i % » → « 11 % ». Les mots et codes qui contiennent des chiffres ne changent pas (« 1er », « A4 », « CO2 », « i7 », « MP3 »). Sur le rapport en Garamond du banc, page propre : 45 nombres justes sur 45 (26 en 1.1.1).
-- **Points parasites.** Un point lu sur une tache entre deux mots connus des dictionnaires (« qui.suit », « saison. d'estivage », « pour . la ») est retiré, plus seulement après un article ; jamais après une abréviation (« etc. », « env. »), dans une adresse ou un nom de fichier (« vs.ch », « rapport.pdf »), ni entre des nombres. Rectificatif : c'était faux pour une abréviation suivie d'une minuscule (« etc. et » devenait « etc et », « max. autorisé » « max autorisé ») ; corrigé en 1.1.3.
-- **Colonne étroite et texte en drapeau.** Le décalage d'une ligne était mesuré par rapport à la page : une colonne étroite, ou la colonne de droite d'un texte en drapeau, était coupée presque à chaque ligne. Il est mesuré dans le bloc : la colonne reste en paragraphes, et les blocs d'adresse et de date restent séparés.
-- **Listes sans tirets.** Le premier élément d'une liste dont le scan a perdu les tirets n'est plus collé au paragraphe qui l'annonce, et un paragraphe qui suit un élément « c) » de plusieurs lignes n'y est plus rattaché.
-- **En-têtes et pieds de page.** Un en-tête courant dont le numéro « 1/2 » est mal lu (« 172 ») est retiré quand même ; sur un document d'une seule page, une ligne à l'écart au bord de la page qui finit par le numéro de la page (« L'Écho de la Vallée – janvier 2027   1 ») est retirée.
-- **Page tournée lue une seule fois** quand la lecture tournée est manifestement bonne (au moins 100 caractères, assurance moyenne d'au moins 95 %) : une page scannée de côté ne coûte plus le double (62 s contre 61 s en 1.1.0 sur une page dense). Une page tournée à tort (peu de texte, lecture douteuse) est toujours relue droite.
-- **PDF numérique posé sur une image de fond** (papier à en-tête en image pleine page) : la page est lue par l'OCR, puis son texte intégré est repris tel quel s'il concorde à 99,5 % au moins avec cette lecture, et le journal le dit ; sinon (tampon, OCR d'un copieur), la lecture de l'OCR est gardée, avec un avertissement qui donne la concordance.
-- **Messages.** `--output-dir` vers un dossier qui n'existe pas le crée ; `--output` dans un dossier absent le dit clairement. Après un plantage, l'interface affiche un message compréhensible (« arrêté de force par le système, souvent faute de mémoire » au lieu de « code -9 »), sans codes de couleur ni lignes de chargement du moteur ; le journal technique garde tout. L'info-bulle de la correction LLM donne la durée mesurée : 20 à 35 s de plus par page envoyée au modèle.
-- **Banc de mesure.** Deux documents (N : rapport en EB Garamond à chiffres anciens et césure automatique ; O : journal avec colonne latérale étroite à droite et liste sans tirets), deux niveaux (extrême : 150 DPI, 1 500 taches, encre pâlie, JPEG 30 ; transparence : verso visible, JPEG 40), la métrique « traits d'union en trop » (toujours 0 en 1.1.2), et l'option `--median` de `collect_raw.py`. Sur les 80 pages du banc : 1,87 % → 0,93 % de caractères faux.
+- **Very noisy pages are cleaned before reading**, by a 3 × 3 median filter. Extreme pages: 7.6% → 4.9% of wrong characters.
+- **Show-through**: text of the other side, read mirrored, is dropped (8.8% → 1.9%).
+- **Words cut at a line end**: 0.3% of wrongly kept hyphens over 1,519 real cuts, instead of 20%.
+- **Old-style figures** (Garamond, Georgia): letters read inside a number are corrected, “2o2s” → “2025”.
+- **Stray dots, narrow columns, lists without dashes, running titles** are handled better.
+- **A sideways page is read once** when its reading is plainly good.
+- **A digital page on a background image** keeps its embedded text when it agrees at 99.5% with the reading.
+- **Clearer messages** after a crash, and `--output-dir` creates the folder. Whole bench: 1.87% → 0.93%.
 
-## 1.1.1 — 22 décembre 2026
+## 1.1.1 — 2026-12-22
 
-Deuxième audit de fond : moins de texte perdu ou altéré sans avertissement (scans avec texte intégré, en-têtes et pieds, noms, texte en drapeau, petits numéros, orientation), réglages vérifiés sur trois nouveaux documents.
+- **Scanned PDFs that already hold text** are decided page by page: a scanned page is always read again.
+- **Headers and footers** are removed without touching a row of figures, a year used as a title or footnotes.
+- **Misread letters** are corrected with the dictionaries, names are preserved.
+- **Ragged-right text, narrow side columns, small list numbers and stray dots** are handled better.
+- **A page wrongly turned** by the orientation classifier is read again as it is, and the better reading is kept.
+- **16-bit TIFF images** are read correctly instead of giving a blank page.
+- **The engine is loaded once per batch.** The password of a PDF goes through the standard input, never the command line. On the new bench documents: 7.4% → 0.25%.
 
-- **PDF numérisés qui contiennent déjà du texte.** La décision se prend page par page : une page numérisée (une image couvre au moins 80 % de la page) est toujours relue par l'OCR, même si elle contient du texte (tampon ajouté, OCR approximatif d'un copieur), et le journal le signale ; ce texte n'est repris qu'avec l'option `--text-layer use`, avec un avertissement. Une page numérique est reprise telle quelle, même si elle n'a que quelques mots (le seuil de 30 caractères est supprimé), sans charger PaddleOCR.
-- **En-têtes et pieds de page retirés sans toucher au vrai texte.** Une ligne de chiffres d'un tableau, une année en titre, des notes de bas de page qui ne diffèrent que par leurs numéros restent. Un nombre seul n'est un numéro de page que s'il suit les pages ou s'il est la ligne la plus au bord ; une ligne répétée doit être à l'écart du texte. Le journal montre le texte retiré (« Texte retiré : « Page 1 sur 3 » (pages 1-3) »), le résultat JSON en donne la liste complète.
-- **Lettres mal lues corrigées par les dictionnaires, noms préservés.** En plus des accents, les confusions habituelles de l'OCR sont réparées quand un seul mot connu convient (« informatlon » → « information », « rendez-yous » → « rendez-vous », « elassé » → « classé »), pour les mots d'au moins 4 lettres. Un mot à majuscule est pris pour un nom et reste tel quel (« Le Châble », « Sâles ») sauf s'il commence une phrase partout où il apparaît ; un mot qu'une ligne lue avec une assurance complète écrit ainsi n'est pas touché. Sur le banc, toutes les corrections vérifiées sont justes.
-- **Texte aligné à gauche (en drapeau) : plus de coupures au milieu des phrases.** Une phrase qui se poursuit manifestement (ligne finie par « de », « et »… ou suivie d'une minuscule) n'est coupée que si le mot suivant tenait largement en fin de ligne. Une liste dont le scan a perdu les tirets (lignes décalées, sans puce) garde ses éléments séparés.
-- **Colonne latérale étroite** (agenda à côté d'un article) lue à part, alors qu'un tableau « clé / valeur » à deux colonnes reste un tableau.
-- **Petits numéros de liste gardés.** Seuils de détection de PaddleOCR abaissés (0,2 et 0,45), au même coût. Quand une liste numérotée saute un numéro (« 1. 2. 4. »), l'endroit où il devrait être est relu à pleine résolution, agrandi deux fois : le numéro perdu ou lu sans son point est rétabli, et le journal le dit ; s'il reste introuvable, le journal signale la liste. Un numéro lu avec une tache comme second point (« 7.. ») est corrigé, et une liste « suspendue » (numéro, grand blanc, texte) n'est plus prise pour un tableau. Sur une liste de 14 articles en Courier 12 pt, les 14 numéros sont lus à tous les niveaux du banc, même sur la page très abîmée (12 sur 14 en 1.1.0) ; sur les résultats de la 1.1.0, la correction de « 7.. » et la seconde lecture (qui retrouve « 4. ») suffisent à rendre la liste complète.
-- **Points parasites retirés.** Une tache lue comme un point juste après un article, « à », « de » ou « et » (« de.M. », « la. liste ») est retirée : ces mots sont toujours suivis d'un autre. Sur les pages très abîmées du banc, 0,69 % → 0,65 % de caractères faux ; les autres pages ne changent pas.
-- **Page tournée à tort.** Le classificateur d'orientation faisait parfois lire à l'envers une page droite qui a peu de texte (un tableau, quelques lignes), ce qui ne donnait que du bruit (79 % de caractères faux sur une page du banc). Une page qu'il tourne est maintenant relue aussi telle quelle, et la meilleure lecture est gardée ; une page vraiment tournée reste redressée.
-- **Images TIFF en 16 bits** (scanners) lues correctement au lieu de donner une page blanche.
-- **Plusieurs documents : moteur chargé une seule fois.** L'interface garde un seul processus de traitement pour toute la série (`ocr_pipeline.py --serve`) : la vingtaine de secondes de chargement de PaddleOCR n'est plus payée à chaque document. Le mot de passe d'un PDF passe par l'entrée standard, jamais par la ligne de commande.
-- **Interface.** La liste montre au moins six documents sans défiler et grandit avec la fenêtre ; « 0,8 milliard de paramètres » au singulier.
-- **Messages.** Plus de message brut de poppler (« Command Line Error ») dans la sortie quand un mot de passe est demandé.
-- **Banc de mesure.** Trois nouveaux documents (bulletin en drapeau avec colonne latérale, règlement en Courier à numéros suspendus, rapport avec notes de bas de page et tableau de chiffres en bas de page) ; la précision des sauts de ligne ne compte plus comme fausse une coupure juste quand l'OCR a perdu le « ; » ou le « : » de fin de ligne ; `run_tool.py` lance l'outil comme l'interface (un processus pour la série). Sur les nouveaux documents, 7,4 % → 0,25 % de caractères faux.
+## 1.1.0 — 2026-12-22
 
-## 1.1.0 — 22 décembre 2026
+- **Layout rewritten**: columns, headings, paragraphs, lists, address blocks, tables, words cut at a line end. Wrong characters: 9.5% → 0.01% on clean pages, 9.6% → 0.09% on average pages, 39.6% → 0.80% on very damaged ones.
+- **Skewed, upside-down and sideways pages** are straightened.
+- **Headers, footers and page numbers** are removed.
+- **Several documents at once**, output folder, Markdown output, page markers, images, born-digital and protected PDFs.
+- **The LLM correction becomes optional** and only looks at words unknown to the dictionaries.
+- **Faster**: about 45 s per page instead of more than 80. OCRmyPDF is no longer used.
+- **Command line** with several files per call and readable progress.
 
-Texte bien plus fidèle sur les scans de mauvaise qualité, plusieurs documents à la fois, correction LLM facultative.
+## 1.0.1 to 1.0.6 — 2026-12-18 to 2026-12-19
 
-- **Texte nettement plus juste.** Sur un banc de pages numérisées de qualité variable (voir `bench/README.md`), la part de caractères faux passe de 9,5 % à 0,01 % sur les pages propres, de 9,6 % à 0,09 % sur les pages moyennes et de 39,6 % à 0,80 % sur les pages très abîmées. Les mots sortent dans l'ordre du document (100 % contre 93 %).
-- **Pages de travers ou à l'envers.** Une page posée de travers est redressée par le calcul et lue dans l'ordre (vérifié jusqu'à 4°) ; une page numérisée à l'envers ou de côté est détectée et lue normalement, au lieu de donner du charabia.
-- **Mise en page reconnue.** Deux colonnes sont lues l'une après l'autre ; titres, paragraphes, éléments de liste, lignes « Date : … », blocs d'adresse et tableaux restent sur des lignes séparées (cellules séparées par une tabulation). Les mots coupés en fin de ligne sont recollés (« collabo- rateurs » → « collaborateurs ») en gardant les vrais traits d'union (« porte-parole », « Jean-Pierre »).
-- **En-têtes et pieds de page retirés.** Numéros de page sous toutes leurs formes (« 3 », « - 3 - », « Page 3 sur 12 », « 3/12 »), références de classification et en-têtes répétés de page en page n'apparaissent plus dans le texte.
-- **Accents mal lus corrigés sans LLM.** Un mot inconnu des dictionnaires qui, à un accent près, correspond à un seul mot connu est corrigé (« survéillance » → « surveillance », « lièu » → « lieu ») ; un nom n'est jamais changé en un autre. Sur le banc, toutes les corrections faites sont justes.
-- **Taches et bruit du scan écartés.** Les signes que le moteur lit avec peu d'assurance, ou qui ne peuvent pas appartenir à un texte français, ne sont plus insérés dans le texte. Une page de lecture douteuse est signalée.
-- **Limites de pages visibles.** Une ligne « === Page 2/5 === » marque le début de chaque page d'un document de plusieurs pages (désactivable).
-- **Sortie Markdown facultative** (`.md`) : titres `#`, listes, tableaux.
-- **Plus rapide.** OCRmyPDF n'est plus utilisé (aucun gain mesuré), la détection du texte travaille sur une image réduite, sans perte, et les pages sont préparées sans compression : sur la machine de test, une page prend environ 45 s (plus une vingtaine de secondes de chargement par document), contre environ 80 s pour la seule reconnaissance auparavant, OCRmyPDF en plus.
-- **PDF numériques et protégés.** Le texte déjà présent dans un PDF créé par un logiciel est repris tel quel, instantanément. Un PDF protégé par un mot de passe d'ouverture le demande ; un PDF seulement protégé contre la modification est lu sans rien demander.
-- **Images acceptées** : PNG, JPEG, TIFF, BMP, WebP (une page par image).
-- **Plusieurs documents à la fois.** On ajoute des fichiers (ou un dossier) par le bouton *Ajouter…* ou en les glissant sur la fenêtre ; ils sont convertis l'un après l'autre, avec l'état de chacun. Le dossier de sortie se choisit (à côté de chaque document par défaut) ; si le dossier d'un document n'est pas modifiable, un autre dossier est proposé.
-- **Correction LLM facultative et ciblée.** Elle n'est plus choisie par défaut : les mesures montrent qu'elle ne pourrait gagner, au mieux, que 0,1 point sur les pages les plus abîmées, pour un coût élevé. Quand on la choisit, seuls les mots inconnus des dictionnaires sont soumis au modèle, avec leur contexte. Le menu des modèles indique ceux qui sont peu adaptés (code, images, très petits).
-- **Confort.** Notification de bureau à la fin d'une longue conversion, boutons et boîtes de dialogue en français quelle que soit la langue du système, raccourcis clavier (Alt + lettre soulignée), « Ouvrir le texte » disponible dès que le texte du document existe.
-- **Ligne de commande** : progression lisible dans un terminal, plusieurs fichiers par appel, `--output-dir`, `--markdown`, `--page-marker`, `--text-layer`, `--password`.
-- Le lanceur du menu se propose dans « Ouvrir avec » pour les PDF et les images ; `install.sh` signale l'absence d'`enchant-2` ou des dictionnaires.
+- The LLM correction becomes more cautious, step by step: whole words only, no change of punctuation, spacing, case or number of words, names after a title or an initial never touched.
+- Words cut at a line end can be joined.
+- After a crash, the intermediate files are kept for diagnosis.
 
-## 1.0.6 — 19 décembre 2026
+## 1.0.0 — 2026-12-18
 
-- Les noms de personnes introduits par un titre ou une initiale ne sont jamais modifiés par la correction LLM, dans toutes les formes : « selon madame Piguet », « M. de Piguet », « MM. Galland et Piguet », « J. Piguet ».
-
-## 1.0.5 — 19 décembre 2026
-
-- Même protection pour un titre collé au nom (« M.Piguet »), écrit en toutes lettres (« Monsieur », « Docteur ») ou suivi de prénoms (« Mme Anne Piguet »).
-
-## 1.0.4 — 19 décembre 2026
-
-- Un nom placé juste après un titre (M., Mme, Dr…) n'est plus jamais modifié par la correction LLM ; les noms courts (« Auer », « Ott ») ne sont plus pris pour des fautes de petits mots.
-
-## 1.0.3 — 19 décembre 2026
-
-- La correction LLM répare de nouveau les mots ordinaires écrits avec une majuscule (début de phrase, après « : », éléments de liste), sans toucher aux noms propres.
-- « week- end » devient « week-end », jamais « weekend » ; la casse des lettres n'est plus modifiée.
-
-## 1.0.2 — 19 décembre 2026
-
-- Les mots coupés en fin de ligne (« obli- gatoire ») peuvent être recollés par la correction LLM ; les noms propres et le style des apostrophes sont préservés.
-
-## 1.0.1 — 18 décembre 2026
-
-- Corrections LLM plus prudentes : elles ne changent jamais un morceau de mot, la ponctuation, l'espacement, ni le nombre de mots.
-- Un résultat écrit au moment d'une annulation n'est plus annoncé comme perdu ; après un plantage, les fichiers intermédiaires sont gardés pour diagnostic.
-
-## 1.0.0 — 18 décembre 2026
-
-Première version de l'application, qui remplace le script `ocr_script.sh` (OCR LOCAL V5).
-
-- Interface : choix du PDF et du modèle LLM local (ou « Aucun »), lancement, annulation immédiate, progression, temps écoulé, journal de chaque étape.
-- Le texte est écrit à côté du PDF (`.txt`) ; un fichier existant n'est remplacé qu'après confirmation, et un traitement interrompu ne laisse jamais de fichier partiel.
-- Corrections LLM vérifiées mot à mot : seuls des mots inconnus des dictionnaires peuvent être remplacés, par des mots connus d'orthographe proche ; les nombres, les sigles et la ponctuation sont protégés. Les modèles « cloud » d'Ollama ne sont pas proposés : le texte ne quitte pas l'ordinateur.
-- Une page blanche ou une panne d'Ollama ne fait pas échouer le document.
-- Onglet Versions : historique et mise à jour depuis GitHub ; lanceur dans le menu Bureautique.
+First version of the application, which replaces a shell script (`reference/ocr_script_v5.sh`): window, choice of the local model, immediate cancellation, progress, log, atomic writing of the text, update from GitHub.
