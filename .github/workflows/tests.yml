@@ -1,0 +1,77 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Debian 13
+            image: debian:13
+            install: >-
+              apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq
+              python3-gi gir1.2-gtk-3.0 poppler-utils git enchant-2 hunspell-fr hunspell-en-us
+              xvfb xauth desktop-file-utils procps python3-numpy python3-pil
+          - name: Ubuntu 24.04
+            image: ubuntu:24.04
+            install: >-
+              apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq
+              python3-gi gir1.2-gtk-3.0 poppler-utils git enchant-2 hunspell-fr hunspell-en-us
+              xvfb xauth desktop-file-utils procps python3-numpy python3-pil
+          - name: Ubuntu 26.04
+            image: ubuntu:26.04
+            install: >-
+              apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq
+              python3-gi gir1.2-gtk-3.0 poppler-utils git enchant-2 hunspell-fr hunspell-en-us
+              xvfb xauth desktop-file-utils procps python3-numpy python3-pil
+          - name: Fedora
+            image: fedora:latest
+            install: >-
+              dnf install -y -q
+              python3-gobject gtk3 poppler-utils git enchant2 hunspell-fr hunspell-en-US
+              xorg-x11-server-Xvfb xorg-x11-xauth desktop-file-utils procps-ng which python3-numpy python3-pillow
+          - name: Arch Linux
+            image: archlinux:latest
+            install: >-
+              pacman -Syu --noconfirm --needed
+              python-gobject gtk3 poppler git enchant hunspell-fr hunspell-en_us
+              xorg-server-xvfb xorg-xauth desktop-file-utils procps-ng which python-numpy python-pillow
+          - name: openSUSE Tumbleweed
+            image: opensuse/tumbleweed
+            install: >-
+              zypper -q -n install
+              python3-gobject python3-gobject-Gdk typelib-1_0-Gtk-3_0 poppler-tools git
+              enchant-tools myspell-fr_FR myspell-en_US
+              xvfb-run xauth desktop-file-utils procps shadow tar gzip which python3-numpy python3-Pillow
+    steps:
+      # The packages of the README, plus what the tests need (CONTRIBUTING.md).
+      - name: Install the packages
+        run: ${{ matrix.install }}
+      - uses: actions/checkout@v7
+      - name: Run the tests as an ordinary user
+        run: |
+          cat /etc/os-release
+          useradd -m tester
+          chown -R tester: .
+          su tester -c 'PYTHONUNBUFFERED=1 ./run_tests.sh'
+      - name: Install the launcher
+        run: |
+          su tester -c './install.sh'
+          desktop-file-validate /home/tester/.local/share/applications/ocr.desktop
