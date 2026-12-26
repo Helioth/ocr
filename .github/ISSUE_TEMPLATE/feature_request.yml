@@ -1,0 +1,16 @@
+name: Suggestion
+description: An idea to improve OCR
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to do?
+      description: The need first, then the solution you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: documents
+    attributes:
+      label: Which kind of documents is it about?
+      description: Do not attach a confidential document.
