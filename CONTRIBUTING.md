@@ -14,7 +14,7 @@ cd ocr
 ./run_tests.sh
 ```
 
-The tests need the system packages of the [README](README.md#installation), a virtual display (`xvfb-run`), and numpy and Pillow for the system Python; on Debian, Ubuntu and Linux Mint: `sudo apt install xvfb python3-numpy python3-pil`. The packages of the other distributions are in [the test workflow](.github/workflows/tests.yml). The tests need neither PaddleOCR nor Ollama: both are replaced by small fakes. The suite takes about a minute.
+The tests need the system packages of the [README](README.md#installation), a virtual display (`xvfb-run`), and numpy and Pillow for the system Python; on Debian, Ubuntu and Linux Mint: `sudo apt install xvfb python3-numpy python3-pil`. On Fedora: `xorg-x11-server-Xvfb python3-numpy python3-pillow`; on Arch Linux: `xorg-server-xvfb python-numpy python-pillow`; on openSUSE: `xvfb-run python3-numpy python3-Pillow`. The tests need neither PaddleOCR nor Ollama: both are replaced by small fakes. The suite takes about a minute.
 
 ```bash
 ./run_tests.sh -k layout            # only some tests, in one process
