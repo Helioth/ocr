@@ -10,7 +10,7 @@ First public version. The text produced is the same as with 1.1.5, byte for byte
 - **Other distributions.** The advice shown when a package is missing now uses the names and the command of the distribution in use: apt, dnf, pacman or zypper. On another system the package is described in plain words.
 - **Numbers and dates.** Decimal point in the messages, dates as 2026-12-26.
 - **Log files renamed.** `~/.cache/ocr/last-run.log` for the window and `~/.cache/ocr/command-line.log` for the command line. The files with the former French names are no longer written and can be deleted.
-- **Project.** MIT licence, contribution guide, security policy, and automatic tests on several distributions.
+- **Project.** MIT licence, contribution guide and security policy.
 
 ## 1.1.5 — 2026-12-22
 
