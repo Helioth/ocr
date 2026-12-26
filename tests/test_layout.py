@@ -315,8 +315,8 @@ class GarbledTest(unittest.TestCase):
             (1100, "la variante a été retenue", 0.65, 0.21),  # pale but known words: stays
         ])
         analysed, texts = ocr_core.build_pages([page], self.known)
-        self.assertEqual(analysed[0].garbled, [("29nnoz19q 29b 39vs", "verso"), ("auolllad eel ova noitszodallo)", "verso"),
-                                               ("NONETNE", "verso")])
+        self.assertEqual(analysed[0].garbled, [("29nnoz19q 29b 39vs", "show-through"), ("auolllad eel ova noitszodallo)", "show-through"),
+                                               ("NONETNE", "show-through")])
         for kept in ("Le tableau", "Gemeindeverwaltung Saas-Fee", "wbuo7", "la variante a été retenue"):
             self.assertIn(kept, texts[0])
         self.assertNotIn("NONETNE", texts[0])
@@ -336,7 +336,7 @@ class GarbledTest(unittest.TestCase):
             (1000, "elbarovaf sivA", 0.61, 0.20),         # mirrored: the capital comes last
         ])
         analysed, texts = ocr_core.build_pages([page], self.known)
-        self.assertEqual(analysed[0].garbled, [("e1sta8noo 4417 u6qion", "verso"), ("elbarovaf sivA", "verso")])
+        self.assertEqual(analysed[0].garbled, [("e1sta8noo 4417 u6qion", "show-through"), ("elbarovaf sivA", "show-through")])
         for kept in ("1964 Conthey", "Kantonale Fachstelle für Wohnbau", "Telefon 058 606 21 40"):
             self.assertIn(kept, texts[0])
 
@@ -345,8 +345,8 @@ class GarbledTest(unittest.TestCase):
                  (300, 470, "a505 1uo9 e9tmo19.2", 0.60), (300, 540, "e1stanoo u6qionhq .S", 0.72)]
         lines += [(300, 610 + 70 * k, text, score) for score in (0.79, 0.70) for k, text in enumerate(self.REAL)]
         analysed, texts = ocr_core.build_pages([raw_page(lines)], self.known)
-        self.assertEqual(analysed[0].garbled, [("a505 1uo9 e9tmo19.2", "illisible"),
-                                               ("e1stanoo u6qionhq .S", "illisible")])
+        self.assertEqual(analysed[0].garbled, [("a505 1uo9 e9tmo19.2", "unreadable"),
+                                               ("e1stanoo u6qionhq .S", "unreadable")])
         flat = " ".join(texts[0].split())
         for real in self.REAL:
             self.assertEqual(flat.count(real), 2, real)

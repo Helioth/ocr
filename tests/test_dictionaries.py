@@ -55,7 +55,7 @@ Ružica Snežana Željko Dušan Božidar Slađana Ţara Plzeň Gdańsk Łódź P
 Malmö Göteborg Täsch Mörel Grächen Stäfa Wädenswil""".split()
 
 
-@unittest.skipUnless(CHECKER.available, "enchant-2 ou le dictionnaire français manque")
+@unittest.skipUnless(CHECKER.available, "enchant-2 or the French dictionary is missing")
 class RealDictionariesTest(unittest.TestCase):
     known = staticmethod(CHECKER.known_words)
 

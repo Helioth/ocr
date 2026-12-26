@@ -15,5 +15,5 @@ fi
 if command -v xvfb-run >/dev/null 2>&1; then
     exec xvfb-run -a "${command[@]}"
 fi
-echo "xvfb-run absent : les tests de l'interface utilisent l'affichage courant ou sont ignorés." >&2
+echo "xvfb-run is missing: the interface tests use the current display or are skipped." >&2
 exec "${command[@]}"

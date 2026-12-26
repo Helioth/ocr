@@ -162,7 +162,7 @@ class RealEngineTest(unittest.TestCase):
 
     def setUp(self):
         if not PADDLE_PYTHON.is_file():
-            self.skipTest(f"PaddleOCR environment absent: {PADDLE_PYTHON}")
+            self.skipTest(f"PaddleOCR environment missing: {PADDLE_PYTHON}")
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.folder = temporary.name

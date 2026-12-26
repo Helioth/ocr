@@ -56,7 +56,7 @@ def _request(path, payload=None, timeout=10.0, host=None):
     try:
         server = base_url(host)
     except ValueError as exc:  # malformed OLLAMA_HOST
-        raise OllamaError(f"Adresse d'Ollama invalide ({exc}).") from None
+        raise OllamaError(f"Invalid Ollama address ({exc}).") from None
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     request = urllib.request.Request(
         server + path, data=data, method="GET" if payload is None else "POST",
@@ -71,17 +71,17 @@ def _request(path, payload=None, timeout=10.0, host=None):
             detail = json.loads(detail).get("error", detail)
         except (ValueError, AttributeError, OSError, http.client.HTTPException):
             detail = ""
-        raise OllamaError(f"Ollama a répondu {exc.code} : {detail or exc.reason}", exc.code) from None
+        raise OllamaError(f"Ollama answered {exc.code}: {detail or exc.reason}", exc.code) from None
     except (urllib.error.URLError, OSError) as exc:
         reason = getattr(exc, "reason", exc)
-        raise OllamaError(f"Ollama injoignable à {server} ({reason})") from None
+        raise OllamaError(f"Ollama cannot be reached at {server} ({reason})") from None
     except (http.client.HTTPException, ValueError) as exc:
         # Truncated or malformed HTTP answer, body that is not UTF-8...
-        raise OllamaError(f"Réponse d'Ollama incomplète ou illisible ({type(exc).__name__}).") from None
+        raise OllamaError(f"Incomplete or unreadable answer from Ollama ({type(exc).__name__}).") from None
     try:
         return json.loads(body)
     except ValueError:
-        raise OllamaError("Réponse d'Ollama illisible (JSON invalide).") from None
+        raise OllamaError("Unreadable answer from Ollama (invalid JSON).") from None
 
 
 def _billions(value):
@@ -104,7 +104,7 @@ def list_model_details(timeout=5.0, host=None):
     data = _request("/api/tags", timeout=timeout, host=host)
     models = data.get("models") if isinstance(data, dict) else None
     if not isinstance(models, list):
-        raise OllamaError("Réponse d'Ollama inattendue pour la liste des modèles.")
+        raise OllamaError("Unexpected answer from Ollama for the list of models.")
     found = {}
     for entry in models:
         if not isinstance(entry, dict) or entry.get("remote_host") or entry.get("remote_model"):
@@ -126,16 +126,16 @@ def list_models(timeout=5.0, host=None):
 
 
 # What a model is made for, guessed from its name and family: the correction
-# step needs a general-purpose text model.  (kind, short French description)
+# step needs a general-purpose text model.  (kind, short description)
 _SPECIALISED = (
-    (("embed",), "embedding", "plongements, ne génère pas de texte"),
+    (("embed",), "embedding", "embeddings, generates no text"),
     (("coder", "starcoder", "codellama", "codegemma", "codestral", "granite-code"), "code",
-     "spécialisé en programmation"),
-    (("functiongemma", "function"), "tool", "spécialisé en appels de fonctions"),
-    (("reader-lm",), "tool", "spécialisé en conversion HTML"),
-    (("-ocr", "ocr-", "-vl", "vision", "llava"), "vision", "spécialisé images"),
-    (("omni",), "vision", "multimodal (images, son)"),
-    (("thinking", "deepseek-r1", "qwq"), "reasoning", "modèle de raisonnement, lent"),
+     "made for programming"),
+    (("functiongemma", "function"), "tool", "made for function calls"),
+    (("reader-lm",), "tool", "made for HTML conversion"),
+    (("-ocr", "ocr-", "-vl", "vision", "llava"), "vision", "made for images"),
+    (("omni",), "vision", "multimodal (images, sound)"),
+    (("thinking", "deepseek-r1", "qwq"), "reasoning", "reasoning model, slow"),
 )
 SMALL_MODEL_BILLIONS = 1.0
 
@@ -149,16 +149,16 @@ def describe_model(model):
     base = model["name"].lower().split(":", 1)[0]
     families = [f.lower() for f in model.get("families") or []]
     if any("bert" in f for f in families):
-        return "embedding", "plongements, ne génère pas de texte"
+        return "embedding", "embeddings, generates no text"
     for keys, kind, text in _SPECIALISED:
         if any(key in base for key in keys):
             return kind, text
     if base.startswith("code") or base.endswith("code"):
-        return "code", "spécialisé en programmation"
+        return "code", "made for programming"
     parameters = model.get("parameters")
     if parameters is not None and parameters < SMALL_MODEL_BILLIONS:
-        return "small", "très petit (moins d'un milliard de paramètres)"
-    return "general", "généraliste"
+        return "small", "very small (under one billion parameters)"
+    return "general", "general-purpose"
 
 
 def generate(model, prompt, *, schema=None, num_ctx=None, num_predict=2048,
@@ -183,5 +183,5 @@ def generate(model, prompt, *, schema=None, num_ctx=None, num_predict=2048,
         payload.pop("think")
         data = _request("/api/generate", payload, timeout=timeout, host=host)
     if not isinstance(data, dict) or not isinstance(data.get("response"), str):
-        raise OllamaError("Réponse d'Ollama sans texte généré.")
+        raise OllamaError("Answer from Ollama without generated text.")
     return data["response"]

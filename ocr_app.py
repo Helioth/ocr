@@ -19,13 +19,13 @@ import threading
 import time
 from pathlib import Path
 
-# The interface is in French: GTK's own labels (dialog buttons, the file
+# The interface is in English: GTK's own labels (dialog buttons, the file
 # chooser) must be too, whatever the language of the session.  The
 # environment of the programs opened for the user (text editor, file
 # manager, notifications) is left as it was.
 ORIGINAL_ENVIRONMENT = dict(os.environ)
-if not os.environ.get("LANGUAGE", "").startswith("fr"):
-    os.environ["LANGUAGE"] = "fr_CH:fr"
+if not os.environ.get("LANGUAGE", "").startswith("en"):
+    os.environ["LANGUAGE"] = "en"
 
 import gi  # noqa: E402
 
@@ -45,11 +45,11 @@ CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") 
 CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ocr"
 SETTINGS_FILE = CONFIG_DIR / "settings.json"
 SETTINGS_VERSION = 2
-RUN_LOG = CACHE_DIR / "dernier-traitement.log"
+RUN_LOG = CACHE_DIR / "last-run.log"
 DEFAULT_PADDLE_PYTHON = Path.home() / "paddleocr" / ".venv" / "bin" / "python"
 PREFERRED_MODEL = "gemma3:4b"
 NO_MODEL_ID = ""
-NO_MODEL_LABEL = "Aucun — texte de PaddleOCR sans correction (conseillé)"
+NO_MODEL_LABEL = "None — text of PaddleOCR without correction (recommended)"
 LOADING_ID = "__loading__"
 SEPARATOR_ID = "__separator__"
 KILL_DELAY_MS = 8000
@@ -58,20 +58,20 @@ LIST_ROWS = 6              # documents visible in the list without scrolling
 LOG_LINES = 6              # journal lines visible without scrolling
 WORK_ROOT = CACHE_DIR / "work"
 LLM_TOOLTIP = (
-    "Un modèle Ollama local peut relire les mots que les dictionnaires ne connaissent pas "
-    "et corriger les erreurs de lecture manifestes (jamais les nombres).\n"
-    "Mesure sur le banc de pages numérisées : le texte de PaddleOCR seul a moins de 0,1 % de caractères "
-    "faux sur une page propre ou moyenne, moins de 1 % sur une page très abîmée ; avec gemma3:4b, "
-    "les pages très abîmées passent de 0,71 à 0,67 % (aucune correction nuisible), les autres ne "
-    "changent pas. D'où le choix par défaut « Aucun ».\n"
-    "Durée indicative : 20 à 35 s de plus par page envoyée au modèle, avec gemma3:4b sur un processeur "
-    "ordinaire.")
+    "A local Ollama model can look again at the words that the dictionaries do not know "
+    "and correct obvious reading errors (never the numbers).\n"
+    "Measured on the bench of scanned pages: the text of PaddleOCR alone has under 0.1% of wrong "
+    "characters on a clean or average page, under 1% on a badly damaged one; with gemma3:4b, "
+    "the badly damaged pages go from 0.71 to 0.67% (no harmful correction) and the others do not "
+    "change. Hence the default choice, “None”.\n"
+    "Approximate cost: 20 to 35 s more per page sent to the model, with gemma3:4b on an ordinary "
+    "processor.")
 
 # Rows of the document list.
 COL_PATH, COL_NAME, COL_STATE, COL_STATUS, COL_OUTPUT, COL_TOOLTIP = range(6)
 WAITING, RUNNING, DONE, FAILED, CANCELLED = "waiting", "running", "done", "failed", "cancelled"
-STATE_LABELS = {WAITING: "En attente", RUNNING: "En cours", DONE: "Terminé", FAILED: "Échec",
-                CANCELLED: "Annulé"}
+STATE_LABELS = {WAITING: "Waiting", RUNNING: "In progress", DONE: "Done", FAILED: "Failed",
+                CANCELLED: "Cancelled"}
 
 
 # ---------------------------------------------------------------------------
@@ -137,20 +137,18 @@ def model_entries(details):
         value = model.get("parameters")
         if value is None:
             return ""
-        number = ocr_core.french_number(value)
-        # French: « milliard » stays singular below 2 (« 0,8 milliard », « 1,0 milliard »).
-        return f", {number} {'milliard' if float(number.replace(',', '.')) < 2 else 'milliards'} de paramètres"
+        return f", {ocr_core.format_number(value)} billion parameters"
 
     general, other = [], []
     for model in details:
         kind, description = ocr_ollama.describe_model(model)
         if kind == "general":
-            mark = " — recommandé pour la correction" if model["name"] == PREFERRED_MODEL else ""
+            mark = " — recommended for the correction" if model["name"] == PREFERRED_MODEL else ""
             general.append((model["name"] != PREFERRED_MODEL, model["name"].lower(),
-                            (model["name"], f"{model['name']} — généraliste{size(model)}{mark}")))
+                            (model["name"], f"{model['name']} — general-purpose{size(model)}{mark}")))
         else:
             other.append((model["name"].lower(),
-                          (model["name"], f"{model['name']} — {description}{size(model)} : peu adapté")))
+                          (model["name"], f"{model['name']} — {description}{size(model)}: not well suited")))
     rows = [(NO_MODEL_ID, NO_MODEL_LABEL)]
     for group in ([row for *_key, row in sorted(general)], [row for _key, row in sorted(other)]):
         if group:
@@ -160,13 +158,13 @@ def model_entries(details):
 
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-_ERROR_LINE = re.compile(r"Error|Exception|Traceback|Killed|Erreur|Segmentation|core dumped|abort", re.IGNORECASE)
+_ERROR_LINE = re.compile(r"Error|Exception|Traceback|Killed|Segmentation|core dumped|abort", re.IGNORECASE)
 _SIGNALS = {
-    signal.SIGKILL: "arrêté de force par le système, souvent faute de mémoire",
-    signal.SIGSEGV: "plantage du moteur de reconnaissance (erreur de segmentation)",
-    signal.SIGABRT: "plantage du moteur de reconnaissance (abandon)",
-    signal.SIGTERM: "arrêté par un autre programme",
-    signal.SIGBUS: "plantage du moteur de reconnaissance (erreur de bus)",
+    signal.SIGKILL: "killed by the system, often for lack of memory",
+    signal.SIGSEGV: "crash of the recognition engine (segmentation fault)",
+    signal.SIGABRT: "crash of the recognition engine (abort)",
+    signal.SIGTERM: "stopped by another program",
+    signal.SIGBUS: "crash of the recognition engine (bus error)",
 }
 
 
@@ -182,16 +180,16 @@ def crash_message(code, stderr_lines, log_path):
             name = signal.Signals(-code).name
         except ValueError:
             name = f"signal {-code}"
-        reason = _SIGNALS.get(-code, f"arrêté par le signal {name}")
+        reason = _SIGNALS.get(-code, f"stopped by the signal {name}")
         reason = f"{reason} ({name})"
     else:
-        reason = f"code de sortie {code}"
-    message = f"Le traitement s'est arrêté de façon inattendue : {reason}."
+        reason = f"exit status {code}"
+    message = f"The conversion stopped unexpectedly: {reason}."
     errors = [_ANSI.sub("", line).strip() for line in stderr_lines]
     errors = [line for line in errors if line and _ERROR_LINE.search(line)]
     if errors:
         message += "\n" + "\n".join(errors[-3:])
-    return message + f"\nDétails dans le journal technique : {log_path}"
+    return message + f"\nDetails in the technical log: {log_path}"
 
 
 def path_from_uri(uri):
@@ -278,8 +276,8 @@ class OcrWindow(Gtk.Window):
         self.connect("drag-data-received", self.on_drop)
 
         if self.settings.pop("model_default_changed", False):
-            self.log("Depuis la version 1.1.0, aucune correction LLM n'est choisie par défaut : "
-                     "le gain mesuré est minime pour un coût élevé (survole le menu « Correction LLM »).")
+            self.log("Since version 1.1.0, no LLM correction is selected by default: the measured "
+                     "gain is tiny for a high cost (point at the “LLM correction” menu for details).")
             save_settings(self.settings)
         if initial_files:
             self.add_files(initial_files)
@@ -310,10 +308,10 @@ class OcrWindow(Gtk.Window):
         name_column = Gtk.TreeViewColumn("Document", name_renderer, text=COL_NAME)
         name_column.set_expand(True)
         self.tree.append_column(name_column)
-        self.tree.append_column(Gtk.TreeViewColumn("État", Gtk.CellRendererText(), text=COL_STATE))
+        self.tree.append_column(Gtk.TreeViewColumn("Status", Gtk.CellRendererText(), text=COL_STATE))
         self.tree.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE)
         self.tree.get_selection().connect("changed", lambda *_: self._update_buttons())
-        documents_label = Gtk.Label.new_with_mnemonic("Documents à convertir (_PDF ou images)")
+        documents_label = Gtk.Label.new_with_mnemonic("Documents to convert (_PDF or images)")
         documents_label.set_xalign(0)
         documents_label.set_mnemonic_widget(self.tree)
         page.pack_start(documents_label, False, False, 0)
@@ -326,13 +324,13 @@ class OcrWindow(Gtk.Window):
         page.pack_start(self.list_scroller, True, True, 0)
 
         list_actions = Gtk.Box(spacing=8)
-        self.add_button = Gtk.Button.new_with_mnemonic("_Ajouter…")
+        self.add_button = Gtk.Button.new_with_mnemonic("_Add…")
         self.add_button.connect("clicked", lambda *_: self.add_files(self.choose_files()))
-        self.remove_button = Gtk.Button.new_with_mnemonic("_Retirer")
+        self.remove_button = Gtk.Button.new_with_mnemonic("_Remove")
         self.remove_button.connect("clicked", lambda *_: self.remove_selected())
-        self.clear_button = Gtk.Button.new_with_mnemonic("_Vider la liste")
+        self.clear_button = Gtk.Button.new_with_mnemonic("C_lear the list")
         self.clear_button.connect("clicked", lambda *_: self.clear_list())
-        hint = Gtk.Label(label="ou glisse les fichiers sur cette fenêtre", xalign=0)
+        hint = Gtk.Label(label="or drop files on this window", xalign=0)
         hint.get_style_context().add_class("dim-label")
         for widget in (self.add_button, self.remove_button, self.clear_button, hint):
             list_actions.pack_start(widget, False, False, 0)
@@ -341,9 +339,9 @@ class OcrWindow(Gtk.Window):
         grid = Gtk.Grid(column_spacing=10, row_spacing=8)
         page.pack_start(grid, False, False, 0)
 
-        self.beside_radio = Gtk.RadioButton(label="À côté de chaque document")
-        self.folder_radio = Gtk.RadioButton(label="Dans ce dossier :", group=self.beside_radio)
-        self.output_folder_button = Gtk.FileChooserButton(title="Dossier des fichiers texte",
+        self.beside_radio = Gtk.RadioButton(label="Next to each document")
+        self.folder_radio = Gtk.RadioButton(label="In this folder:", group=self.beside_radio)
+        self.output_folder_button = Gtk.FileChooserButton(title="Folder of the text files",
                                                           action=Gtk.FileChooserAction.SELECT_FOLDER)
         self.output_folder_button.set_hexpand(True)
         folder = self.settings.get("output_folder")
@@ -360,30 +358,30 @@ class OcrWindow(Gtk.Window):
         output_box.pack_start(self.beside_radio, False, False, 0)
         output_box.pack_start(self.folder_radio, False, False, 0)
         output_box.pack_start(self.output_folder_button, True, True, 0)
-        grid.attach(self._label("Dossier de _sortie", self.beside_radio), 0, 0, 1, 1)
+        grid.attach(self._label("Output _folder", self.beside_radio), 0, 0, 1, 1)
         grid.attach(output_box, 1, 0, 2, 1)
 
         self.format_combo = Gtk.ComboBoxText()
-        self.format_combo.append("txt", "Texte (.txt)")
-        self.format_combo.append("md", "Markdown (.md) : titres, listes et tableaux balisés")
+        self.format_combo.append("txt", "Text (.txt)")
+        self.format_combo.append("md", "Markdown (.md): headings, lists and tables marked up")
         self.format_combo.set_active_id("md" if self.settings.get("markdown") else "txt")
         self.format_combo.connect("changed", lambda *_: self._options_changed())
-        self.marker_check = Gtk.CheckButton.new_with_mnemonic("_Marquer le début de chaque page")
-        self.marker_check.set_tooltip_text("Ligne « === Page 2/5 === » avant chaque page d'un document "
-                                           "de plusieurs pages (Markdown : « *Page 2/5* »).")
+        self.marker_check = Gtk.CheckButton.new_with_mnemonic("_Mark the start of each page")
+        self.marker_check.set_tooltip_text("Line “=== Page 2/5 ===” before each page of a document "
+                                           "of several pages (Markdown: “*Page 2/5*”).")
         self.marker_check.set_active(self.settings.get("page_markers", True))
         format_box = Gtk.Box(spacing=12)
         format_box.pack_start(self.format_combo, False, False, 0)
         format_box.pack_start(self.marker_check, False, False, 0)
-        grid.attach(self._label("_Format", self.format_combo), 0, 1, 1, 1)
+        grid.attach(self._label("Forma_t", self.format_combo), 0, 1, 1, 1)
         grid.attach(format_box, 1, 1, 2, 1)
 
         self.text_layer_check = Gtk.CheckButton.new_with_mnemonic(
-            "Utiliser le texte _intégré aux PDF numériques (exact et immédiat) au lieu de l'OCR")
+            "Use the text _embedded in born-digital PDFs (exact and immediate) instead of the OCR")
         self.text_layer_check.set_tooltip_text(
-            "Un PDF créé par un logiciel (pas numérisé) contient déjà son texte exact : il est repris "
-            "tel quel, page par page. Une page numérisée (image pleine page) est toujours relue par l'OCR, "
-            "même si elle contient du texte (tampon, OCR d'un copieur ou d'un logiciel précédent).")
+            "A PDF made by a program (not scanned) already holds its exact text: it is used "
+            "as it is, page by page. A scanned page (full-page image) is always read by the OCR, "
+            "even if it holds text (stamp, OCR of a copier or of an earlier program).")
         self.text_layer_check.set_active(self.settings.get("use_text_layer", True))
         grid.attach(self.text_layer_check, 1, 2, 2, 1)
 
@@ -397,22 +395,22 @@ class OcrWindow(Gtk.Window):
         self.model_combo.set_hexpand(True)
         self.model_combo.set_tooltip_text(LLM_TOOLTIP)
         self.model_combo.connect("changed", lambda *_: self._update_buttons())
-        grid.attach(self._label("Correc_tion LLM", self.model_combo), 0, 3, 1, 1)
+        grid.attach(self._label("LLM correctio_n", self.model_combo), 0, 3, 1, 1)
         grid.attach(self.model_combo, 1, 3, 1, 1)
         self.refresh_button = Gtk.Button.new_from_icon_name("view-refresh-symbolic", Gtk.IconSize.BUTTON)
-        self.refresh_button.set_tooltip_text("Relire la liste des modèles installés dans Ollama")
+        self.refresh_button.set_tooltip_text("Read the list of models installed in Ollama again")
         self.refresh_button.connect("clicked", lambda *_: self.refresh_models())
         grid.attach(self.refresh_button, 2, 3, 1, 1)
 
         actions = Gtk.Box(spacing=8)
-        self.start_button = Gtk.Button.new_with_mnemonic("_Lancer l'OCR")
+        self.start_button = Gtk.Button.new_with_mnemonic("_Start OCR")
         self.start_button.get_style_context().add_class("suggested-action")
         self.start_button.connect("clicked", lambda *_: self.start())
-        self.cancel_button = Gtk.Button.new_with_mnemonic("A_nnuler")
+        self.cancel_button = Gtk.Button.new_with_mnemonic("_Cancel")
         self.cancel_button.connect("clicked", lambda *_: self.cancel())
-        self.open_button = Gtk.Button.new_with_mnemonic("_Ouvrir le texte")
+        self.open_button = Gtk.Button.new_with_mnemonic("_Open the text")
         self.open_button.connect("clicked", lambda *_: self._open(self._text_to_open()))
-        self.folder_button = Gtk.Button.new_with_mnemonic("Ouvrir le _dossier")
+        self.folder_button = Gtk.Button.new_with_mnemonic("Open the fol_der")
         self.folder_button.connect("clicked", lambda *_: self._open(self._folder_to_open()))
         actions.pack_start(self.start_button, False, False, 0)
         actions.pack_start(self.cancel_button, False, False, 0)
@@ -422,7 +420,7 @@ class OcrWindow(Gtk.Window):
 
         stage_row = Gtk.Box(spacing=8)
         self.spinner = Gtk.Spinner()
-        self.stage_label = Gtk.Label(label="Prêt.", xalign=0)
+        self.stage_label = Gtk.Label(label="Ready.", xalign=0)
         self.stage_label.set_ellipsize(Pango.EllipsizeMode.END)
         self.elapsed_label = Gtk.Label(label="", xalign=1)
         stage_row.pack_start(self.spinner, False, False, 0)
@@ -431,10 +429,10 @@ class OcrWindow(Gtk.Window):
         page.pack_start(stage_row, False, False, 0)
 
         self.progress = Gtk.ProgressBar(show_text=True)
-        self.progress.set_text("0 %")
+        self.progress.set_text("0%")
         page.pack_start(self.progress, False, False, 0)
 
-        frame = Gtk.Frame(label=" Journal ")
+        frame = Gtk.Frame(label=" Log ")
         self.log_view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True,
                                      wrap_mode=Gtk.WrapMode.WORD_CHAR, left_margin=6, right_margin=6)
         self.log_buffer = self.log_view.get_buffer()
@@ -458,10 +456,10 @@ class OcrWindow(Gtk.Window):
         page.pack_start(self.version_label, False, False, 0)
 
         row = Gtk.Box(spacing=10)
-        self.update_button = Gtk.Button.new_with_mnemonic("Mettre à _jour depuis GitHub")
+        self.update_button = Gtk.Button.new_with_mnemonic("_Update from GitHub")
         self.update_button.get_style_context().add_class("suggested-action")
         self.update_button.set_tooltip_text(
-            "Cherche une nouvelle version sur GitHub, affiche les changements et l'installe après confirmation.")
+            "Looks for a new version on GitHub, shows the changes and installs it after confirmation.")
         self.update_button.connect("clicked", lambda *_: self.check_update())
         self.update_spinner = Gtk.Spinner()
         self.update_status = Gtk.Label(xalign=0)
@@ -471,7 +469,7 @@ class OcrWindow(Gtk.Window):
         row.pack_start(self.update_status, True, True, 0)
         page.pack_start(row, False, False, 0)
 
-        frame = Gtk.Frame(label=" Nouveautés de chaque version ")
+        frame = Gtk.Frame(label=" What is new in each version ")
         self.changelog_view = Gtk.TextView(editable=False, cursor_visible=False,
                                            wrap_mode=Gtk.WrapMode.WORD, left_margin=10, right_margin=10,
                                            top_margin=6, bottom_margin=6)
@@ -603,7 +601,7 @@ class OcrWindow(Gtk.Window):
                     self._set_output(candidate, self.expected_output(candidate))
                     added.append(candidate)
         if refused:
-            self.log("Ignoré (ni PDF ni image, ou introuvable) : " + ", ".join(refused), "warning")
+            self.log("Ignored (neither PDF nor image, or not found): " + ", ".join(refused), "warning")
         if added:
             self.settings["last_folder"] = str(added[-1].parent)
             selection = self.tree.get_selection()
@@ -628,7 +626,7 @@ class OcrWindow(Gtk.Window):
 
     def on_drop(self, _widget, _context, _x, _y, data, _info, _time):
         if self.running:
-            self.log("Conversion en cours : les fichiers déposés sont ignorés.", "warning")
+            self.log("Conversion in progress: the dropped files are ignored.", "warning")
             return
         paths = [p for p in (path_from_uri(uri) for uri in data.get_uris() or []) if p is not None]
         self.add_files(paths)
@@ -650,7 +648,7 @@ class OcrWindow(Gtk.Window):
         dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
                                    buttons=Gtk.ButtonsType.NONE, text=title)
         dialog.format_secondary_text(text)
-        dialog.add_button("_Annuler", Gtk.ResponseType.CANCEL)
+        dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
         dialog.add_button(accept_label, Gtk.ResponseType.ACCEPT)
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
         response = dialog.run()
@@ -662,19 +660,19 @@ class OcrWindow(Gtk.Window):
                                    message_type=Gtk.MessageType.ERROR if error else Gtk.MessageType.INFO,
                                    buttons=Gtk.ButtonsType.NONE, text=title)
         dialog.format_secondary_text(text)
-        dialog.add_button("_Fermer", Gtk.ResponseType.CLOSE)
+        dialog.add_button("_Close", Gtk.ResponseType.CLOSE)
         dialog.run()
         dialog.destroy()
 
     def ask_password(self, name, wrong=False):
         dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
                                    buttons=Gtk.ButtonsType.NONE,
-                                   text="Mot de passe incorrect" if wrong else "PDF protégé par un mot de passe")
-        dialog.format_secondary_text(f"Mot de passe d'ouverture de « {name} » :")
+                                   text="Wrong password" if wrong else "PDF protected by a password")
+        dialog.format_secondary_text(f"Opening password of “{name}”:")
         entry = Gtk.Entry(visibility=False, activates_default=True)
         dialog.get_message_area().pack_start(entry, False, False, 0)
-        dialog.add_button("_Annuler", Gtk.ResponseType.CANCEL)
-        dialog.add_button("_Ouvrir", Gtk.ResponseType.ACCEPT)
+        dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("_Open", Gtk.ResponseType.ACCEPT)
         dialog.set_default_response(Gtk.ResponseType.ACCEPT)
         dialog.show_all()
         response = dialog.run()
@@ -683,13 +681,13 @@ class OcrWindow(Gtk.Window):
         return password if response == Gtk.ResponseType.ACCEPT and password else None
 
     def choose_files(self):
-        dialog = Gtk.FileChooserDialog(title="Ajouter des documents", transient_for=self,
+        dialog = Gtk.FileChooserDialog(title="Add documents", transient_for=self,
                                        action=Gtk.FileChooserAction.OPEN, select_multiple=True)
-        dialog.add_button("_Annuler", Gtk.ResponseType.CANCEL)
-        dialog.add_button("_Ajouter", Gtk.ResponseType.ACCEPT)
+        dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("_Add", Gtk.ResponseType.ACCEPT)
         dialog.set_default_response(Gtk.ResponseType.ACCEPT)
         documents = Gtk.FileFilter()
-        documents.set_name("PDF et images")
+        documents.set_name("PDFs and images")
         for mime in ("application/pdf", "image/png", "image/jpeg", "image/tiff", "image/bmp", "image/webp"):
             documents.add_mime_type(mime)
         for suffix in sorted(ocr_core.INPUT_SUFFIXES):
@@ -706,8 +704,8 @@ class OcrWindow(Gtk.Window):
     def choose_folder(self, title):
         dialog = Gtk.FileChooserDialog(title=title, transient_for=self,
                                        action=Gtk.FileChooserAction.SELECT_FOLDER, create_folders=True)
-        dialog.add_button("_Annuler", Gtk.ResponseType.CANCEL)
-        dialog.add_button("_Choisir", Gtk.ResponseType.ACCEPT)
+        dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Choo_se", Gtk.ResponseType.ACCEPT)
         dialog.set_default_response(Gtk.ResponseType.ACCEPT)
         dialog.set_current_folder(str(Path.home()))
         folder = dialog.get_filename() if dialog.run() == Gtk.ResponseType.ACCEPT else None
@@ -734,7 +732,7 @@ class OcrWindow(Gtk.Window):
             return
         self.models_loading = True
         self.model_store.clear()
-        self.model_store.append([LOADING_ID, "Lecture des modèles Ollama…"])
+        self.model_store.append([LOADING_ID, "Reading the Ollama models…"])
         self.model_combo.set_active(0)
         self._update_buttons()
 
@@ -757,8 +755,8 @@ class OcrWindow(Gtk.Window):
             self.model_store.append(list(row))
         self.model_combo.set_active_id(choose_model([m["name"] for m in models], self.settings.get("last_model")))
         if error:
-            self.log(f"{error}. Seule l'option sans LLM est disponible ; "
-                     "démarre Ollama puis actualise la liste (↻).", "warning")
+            self.log(f"{error.rstrip('.')}. Only the option without LLM is available; "
+                     "start Ollama, then refresh the list (↻).", "warning")
         self._update_buttons()
         return False
 
@@ -775,51 +773,50 @@ class OcrWindow(Gtk.Window):
         for row in rows:
             path = Path(row[COL_PATH])
             if not path.is_file():
-                self.inform("Document introuvable", str(path), error=True)
+                self.inform("Document not found", str(path), error=True)
                 return None
             output = self.expected_output(path)
             if output == path:
-                self.inform("Nom de fichier inutilisable",
-                            f"« {path.name} » a déjà l'extension du résultat : il serait remplacé.", error=True)
+                self.inform("Unusable file name",
+                            f"“{path.name}” already has the extension of the result: it would be replaced.", error=True)
                 return None
             folder = output.parent
             if folder not in folders:
                 folders[folder] = folder
                 if not writable_folder(folder):
-                    if not self.ask("Dossier non modifiable",
-                                    f"Impossible d'écrire le texte dans « {folder} » (dossier protégé ou "
-                                    "absent).\n\nL'enregistrer dans un autre dossier ?",
-                                    "_Choisir un autre dossier…"):
+                    if not self.ask("Folder not writable",
+                                    f"The text cannot be written in “{folder}” (folder protected or "
+                                    "missing).\n\nSave it in another folder?",
+                                    "Choo_se another folder…"):
                         return None
-                    chosen = self.choose_folder("Dossier où enregistrer le texte")
+                    chosen = self.choose_folder("Folder where the text is saved")
                     if not chosen:
                         return None
                     if not writable_folder(Path(chosen)):
-                        self.inform("Dossier non modifiable", f"Impossible d'écrire dans « {chosen} ».",
+                        self.inform("Folder not writable", f"“{chosen}” cannot be written to.",
                                     error=True)
                         return None
                     folders[folder] = Path(chosen)
-                    self.plan_notes.append(f"« {folder} » n'est pas modifiable : texte enregistré dans "
-                                           f"« {chosen} ».")
+                    self.plan_notes.append(f"“{folder}” cannot be written to: text saved in "
+                                           f"“{chosen}”.")
             output = folders[folder] / output.name
             if output.exists() and not output.is_file():
-                self.inform("Fichier texte impossible à écrire",
-                            f"{output} existe déjà et n'est pas un fichier (dossier ?).", error=True)
+                self.inform("The text file cannot be written",
+                            f"{output} already exists and is not a file (a folder?).", error=True)
                 return None
             if any(output == planned for _path, planned in plan):
-                self.inform("Deux documents, un seul fichier texte",
-                            f"Plusieurs documents donneraient « {output} ». Retire l'un d'eux ou change "
-                            "le dossier de sortie.", error=True)
+                self.inform("Two documents, a single text file",
+                            f"Several documents would give “{output}”. Remove one of them or change "
+                            "the output folder.", error=True)
                 return None
             plan.append((path, output))
         existing = [output for _path, output in plan if output.exists()]
         if existing:
-            title = ("Le fichier texte existe déjà" if len(existing) == 1
-                     else f"{len(existing)} fichiers texte existent déjà")
+            title = ("The text file already exists" if len(existing) == 1
+                     else f"{len(existing)} text files already exist")
             listing = "\n".join(str(p) for p in existing[:8]) + ("\n…" if len(existing) > 8 else "")
-            if not self.ask(title, f"{listing}\n\nLes remplacer par le résultat de cette conversion ?"
-                            if len(existing) > 1 else f"{listing}\n\nLe remplacer par le résultat de cette "
-                            "conversion ?", "_Remplacer"):
+            if not self.ask(title, f"{listing}\n\nReplace {'them' if len(existing) > 1 else 'it'} with the result "
+                            "of this conversion?", "_Replace"):
                 return None
         return plan
 
@@ -831,16 +828,16 @@ class OcrWindow(Gtk.Window):
             return
         python = paddle_python(self.settings)
         if not os.access(python, os.X_OK):
-            self.inform("PaddleOCR introuvable",
-                        f"Python de l'environnement PaddleOCR absent : {python}\n"
-                        "Voir le README (section Installation).", error=True)
+            self.inform("PaddleOCR not found",
+                        f"Python of the PaddleOCR environment missing: {python}\n"
+                        "See the README (Installation section).", error=True)
             return
         plan = self._plan()
         if not plan:
             return
 
         if model or not self.models_error:
-            # « Aucun » imposed by an unreachable Ollama is not a choice to remember.
+            # "None" imposed by an unreachable Ollama is not a choice to remember.
             self.settings["last_model"] = model
         self.settings.update({"markdown": self.markdown(), "page_markers": self.marker_check.get_active(),
                               "use_text_layer": self.text_layer_check.get_active(),
@@ -868,13 +865,13 @@ class OcrWindow(Gtk.Window):
             self._set_output(path, output)
         self.last_output = None
         self.log_buffer.set_text("")
-        self.log(f"Conversion de {ocr_core.plural(len(plan), 'document')}"
-                 + (f" avec la correction LLM ({model})." if model else ", sans correction LLM."))
+        self.log(f"Converting {ocr_core.plural(len(plan), 'document')}"
+                 + (f" with the LLM correction ({model})." if model else ", without LLM correction."))
         for note in self.plan_notes:
             self.log(note, "warning")
         self.progress.set_fraction(0)
-        self.progress.set_text("0 %")
-        self.stage_label.set_text("Démarrage…")
+        self.progress.set_text("0%")
+        self.stage_label.set_text("Starting…")
         self.spinner.start()
         self._tick()
         self.timer_id = GLib.timeout_add_seconds(1, self._tick)
@@ -899,7 +896,7 @@ class OcrWindow(Gtk.Window):
         path, output, password = batch["plan"].popleft()
         if self.process is None and not self._start_server():
             self._set_state(path, FAILED)
-            batch["failed"].append((path, f"Lancement impossible : {batch['launch_error']}"))
+            batch["failed"].append((path, f"Cannot be started: {batch['launch_error']}"))
             batch["finished"] += 1
             GLib.idle_add(self._start_next)
             return
@@ -908,7 +905,7 @@ class OcrWindow(Gtk.Window):
                "password": password}
         with batch["log_lock"]:
             batch["log_file"].write(f"# {time.strftime('%Y-%m-%d %H:%M:%S')} — {path} → {output}"
-                                    + (" (avec mot de passe)" if password else "") + "\n")
+                                    + (" (with password)" if password else "") + "\n")
             batch["log_file"].flush()
         self.server_stderr.clear()
         self.run_state = {"path": path, "output": output, "password": password, "started": time.monotonic(),
@@ -1018,8 +1015,8 @@ class OcrWindow(Gtk.Window):
         elif kind == "log":
             self.log(str(event.get("message", "")), event.get("level", "info"))
         elif kind == "stage":
-            step = f"étape {event.get('number')}/{event.get('total')}"
-            self.stage_label.set_text(f"{self._document_prefix()}{step[0].upper()}{step[1:]} : "
+            step = f"step {event.get('number')}/{event.get('total')}"
+            self.stage_label.set_text(f"{self._document_prefix()}{step[0].upper()}{step[1:]}: "
                                       f"{event.get('label')}")
             self._set_state(state["path"], RUNNING, step)
             self.log(f"— {event.get('label')}")
@@ -1027,13 +1024,13 @@ class OcrWindow(Gtk.Window):
             fraction = max(0.0, min(1.0, float(event.get("fraction") or 0)))
             overall = (self.batch["finished"] + fraction) / self.batch["count"]
             self.progress.set_fraction(overall)
-            self.progress.set_text(f"{int(overall * 100)} %")
+            self.progress.set_text(f"{int(overall * 100)}%")
         elif kind == "done":
             state["result"] = event
         elif kind == "workdir":
             state["active_workdir"] = event.get("path")
         elif kind == "error":
-            state["error"] = str(event.get("message") or "Erreur inconnue.")
+            state["error"] = str(event.get("message") or "Unknown error.")
             state["reason"] = event.get("reason")
             state["workdir"] = event.get("workdir")
         return False
@@ -1064,18 +1061,18 @@ class OcrWindow(Gtk.Window):
             self._set_output(path, self.last_output)
             batch["succeeded"].append(path)
             seconds = format_duration(time.monotonic() - state["started"])
-            self.log(f"Terminé en {seconds} : {self.last_output}", "success")
+            self.log(f"Done in {seconds}: {self.last_output}", "success")
             self.log(self._summary_of(result, with_llm="--model" in batch["options"]))
         elif state["cancelling"]:
             self._set_state(path, CANCELLED)
-            self.log("Conversion annulée ; aucun fichier texte n'a été écrit pour ce document.", "warning")
+            self.log("Conversion cancelled; no text file was written for this document.", "warning")
         elif state["reason"] in ("password", "bad_password") and not batch["cancelled"]:
             password = self.ask_password(path.name, wrong=state["reason"] == "bad_password")
             if password:
                 batch["plan"].appendleft((path, state["output"], password))
                 GLib.idle_add(self._start_next)
                 return False
-            self._set_state(path, FAILED, "mot de passe")
+            self._set_state(path, FAILED, "password")
             batch["failed"].append((path, state["error"]))
             self.log(state["error"], "error")
         else:
@@ -1089,7 +1086,7 @@ class OcrWindow(Gtk.Window):
             if not kept and state.get("active_workdir") and Path(state["active_workdir"]).is_dir():
                 kept = state["active_workdir"]  # left by a pipeline that died
             if kept:
-                self.log(f"Fichiers intermédiaires conservés pour diagnostic : {kept}")
+                self.log(f"Intermediate files kept for diagnosis: {kept}")
         batch["finished"] += 1
         if batch["cancelled"]:
             self._batch_finished()
@@ -1100,21 +1097,19 @@ class OcrWindow(Gtk.Window):
     @staticmethod
     def _summary_of(result, with_llm):
         parts = [ocr_core.plural(int(result.get("pages") or 0), "page"),
-                 ocr_core.plural(int(result.get("characters") or 0), "caractère")]
+                 ocr_core.plural(int(result.get("characters") or 0), "character")]
         if result.get("text_layer_pages"):
-            parts.append(ocr_core.plural(int(result["text_layer_pages"]), "page reprise", "pages reprises")
-                         + " du texte du PDF")
+            parts.append(ocr_core.plural(int(result["text_layer_pages"]), "page") + " taken from the text of the PDF")
         if with_llm:
-            parts.append(ocr_core.plural(int(result["corrections"] or 0), "correction LLM", "corrections LLM"))
+            parts.append(ocr_core.plural(int(result["corrections"] or 0), "LLM correction"))
         removed = []
         if result.get("footers"):
-            removed.append(ocr_core.plural(int(result["footers"]), "en-tête ou pied de page",
-                                           "en-têtes ou pieds de page"))
+            removed.append(ocr_core.plural(int(result["footers"]), "header or footer", "headers or footers"))
         if result.get("page_numbers"):
-            removed.append(ocr_core.plural(int(result["page_numbers"]), "numéro de page", "numéros de page"))
+            removed.append(ocr_core.plural(int(result["page_numbers"]), "page number"))
         text = ", ".join(parts)
         if removed:
-            text += " ; retirés : " + " et ".join(removed)
+            text += "; removed: " + " and ".join(removed)
         return text + "."
 
     def _batch_finished(self):
@@ -1130,38 +1125,36 @@ class OcrWindow(Gtk.Window):
         for path, _output, _password in batch["plan"]:
             self._set_state(path, WAITING)  # not started (cancelled before)
         if batch["cancelled"]:
-            self.stage_label.set_text("Annulé.")
+            self.stage_label.set_text("Cancelled.")
         elif failed and not succeeded:
-            self.stage_label.set_text("Échec.")
+            self.stage_label.set_text("Failed.")
         elif failed:
-            self.stage_label.set_text(f"Terminé : {len(succeeded)} sur {batch['count']} converti"
-                                      f"{'s' if len(succeeded) > 1 else ''}.")
+            self.stage_label.set_text(f"Done: {len(succeeded)} of {batch['count']} converted.")
         else:
-            self.stage_label.set_text("Terminé.")
+            self.stage_label.set_text("Done.")
             self.progress.set_fraction(1)
-            self.progress.set_text("100 %")
+            self.progress.set_text("100%")
         if batch["count"] > 1 and not batch["cancelled"]:
-            self.log(f"{ocr_core.plural(len(succeeded), 'document converti', 'documents convertis')}"
-                     + (f", {ocr_core.plural(len(failed), 'échec')}" if failed else "") + f" en {elapsed}.",
+            self.log(f"{ocr_core.plural(len(succeeded), 'document')} converted"
+                     + (f", {len(failed)} failed" if failed else "") + f" in {elapsed}.",
                      "warning" if failed else "success")
         if failed:
-            self.log(f"Journal technique complet : {RUN_LOG}")
+            self.log(f"Full technical log: {RUN_LOG}")
         # Buttons first: they must be right behind any dialog.
         self._update_buttons()
         if not batch["cancelled"] and not self.is_active():
             if failed:
-                title = "Conversion terminée avec des erreurs" if succeeded else "La conversion a échoué"
+                title = "Conversion finished with errors" if succeeded else "The conversion failed"
             else:
-                title = "Conversion terminée"
-            self.notify(title, f"{ocr_core.plural(len(succeeded), 'document converti', 'documents convertis')}"
-                        f" en {elapsed}" + (f", {ocr_core.plural(len(failed), 'échec')}" if failed else "") + ".")
+                title = "Conversion finished"
+            self.notify(title, f"{ocr_core.plural(len(succeeded), 'document')} converted"
+                        f" in {elapsed}" + (f", {len(failed)} failed" if failed else "") + ".")
         if failed:
             if len(failed) == 1 and batch["count"] == 1:
-                self.inform("La conversion a échoué", failed[0][1], error=True)
+                self.inform("The conversion failed", failed[0][1], error=True)
             else:
-                details = "\n".join(f"• {path.name} : {message.splitlines()[0]}" for path, message in failed[:10])
-                self.inform(f"{len(failed)} document{'s' if len(failed) > 1 else ''} sur {batch['count']} "
-                            f"non converti{'s' if len(failed) > 1 else ''}", details, error=True)
+                details = "\n".join(f"• {path.name}: {message.splitlines()[0]}" for path, message in failed[:10])
+                self.inform(f"{len(failed)} of {batch['count']} documents not converted", details, error=True)
         return False
 
     @staticmethod
@@ -1188,8 +1181,8 @@ class OcrWindow(Gtk.Window):
         if not self.running or self.batch["cancelled"]:
             return
         self.batch["cancelled"] = True
-        self.stage_label.set_text("Annulation…")
-        self.log("Annulation demandée…", "warning")
+        self.stage_label.set_text("Cancelling…")
+        self.log("Cancellation requested…", "warning")
         if self.process is None or self.run_state is None or self.run_state["finished"]:
             return
         self.run_state["cancelling"] = True
@@ -1214,7 +1207,7 @@ class OcrWindow(Gtk.Window):
     def on_delete(self, *_args):
         if not self.running:
             return False
-        if not self.ask("Une conversion est en cours", "L'interrompre et fermer OCR ?", "_Interrompre et fermer"):
+        if not self.ask("A conversion is in progress", "Stop it and close OCR?", "_Stop and close"):
             return True
         process, state = self.process, self.run_state
         self.batch["cancelled"] = True
@@ -1241,15 +1234,15 @@ class OcrWindow(Gtk.Window):
         state = ocr_update.installed_state(ROOT)
         text = f"<b>{APP_NAME} {APP_VERSION}</b>"
         if state.commit:
-            text += f" — commit {state.commit} du {state.date}"
+            text += f" — commit {state.commit} of {state.date}"
         elif not state.is_git:
-            text += " — installation hors Git : mise à jour intégrée indisponible"
-        text += f"\nDépôt : {GLib.markup_escape_text(REPOSITORY)}"
+            text += " — installed without Git: the built-in update is not available"
+        text += f"\nRepository: {GLib.markup_escape_text(REPOSITORY)}"
         self.version_label.set_markup(text)
         try:
             changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         except OSError:
-            changelog = "CHANGELOG.md introuvable."
+            changelog = "CHANGELOG.md not found."
         markdown_to_buffer(self.changelog_view.get_buffer(), changelog)
 
     def _set_update_busy(self, busy, status=""):
@@ -1261,7 +1254,7 @@ class OcrWindow(Gtk.Window):
     def check_update(self):
         if self.running or self.update_busy:
             return
-        self._set_update_busy(True, "Recherche d'une nouvelle version sur GitHub…")
+        self._set_update_busy(True, "Looking for a new version on GitHub…")
 
         def worker():
             try:
@@ -1269,7 +1262,7 @@ class OcrWindow(Gtk.Window):
             except ocr_update.UpdateError as exc:
                 result, error = None, str(exc)
             except Exception as exc:  # noqa: BLE001 - never leave the window busy
-                result, error = None, f"Erreur inattendue : {type(exc).__name__} : {exc}"
+                result, error = None, f"Unexpected error: {type(exc).__name__}: {exc}"
             GLib.idle_add(self._update_checked, result, error)
 
         threading.Thread(target=worker, daemon=True).start()
@@ -1278,31 +1271,30 @@ class OcrWindow(Gtk.Window):
         if self.closed:
             return False
         if error:
-            self._set_update_busy(False, "Vérification impossible.")
-            self.inform("Mise à jour impossible", error, error=True)
+            self._set_update_busy(False, "The check failed.")
+            self.inform("Update not possible", error, error=True)
             return False
         if checked.ahead:
-            self._set_update_busy(False, "Cette copie contient des changements pas encore publiés sur GitHub.")
+            self._set_update_busy(False, "This copy holds changes that are not published on GitHub yet.")
             return False
         if not checked.available:
-            self._set_update_busy(False, f"Déjà à jour (version {APP_VERSION}).")
+            self._set_update_busy(False, f"Already up to date (version {APP_VERSION}).")
             return False
         if checked.dirty:
-            self._set_update_busy(False, "Mise à jour bloquée par des fichiers modifiés localement.")
-            self.inform("Mise à jour impossible",
-                        "Fichiers de l'application modifiés localement : " + ", ".join(checked.dirty[:8])
-                        + "\nIls doivent être sauvegardés ou annulés avant la mise à jour.", error=True)
+            self._set_update_busy(False, "Update blocked by files changed locally.")
+            self.inform("Update not possible",
+                        "Files of the application changed locally: " + ", ".join(checked.dirty[:8])
+                        + "\nSave or undo these changes before the update.", error=True)
             return False
         target = checked.remote_version or "?"
         changes = "\n".join("•  " + subject for subject in checked.commits[:15])
         if len(checked.commits) > 15:
-            others = len(checked.commits) - 15
-            changes += f"\n…et {others} {'autres' if others > 1 else 'autre'}."
-        if not self.ask(f"Nouvelle version disponible : {APP_VERSION} → {target}",
-                        f"Changements :\n{changes}\n\nInstaller cette mise à jour ?", "_Installer"):
-            self._set_update_busy(False, "Mise à jour disponible, non installée.")
+            changes += f"\n…and {ocr_core.plural(len(checked.commits) - 15, 'other')}."
+        if not self.ask(f"New version available: {APP_VERSION} → {target}",
+                        f"Changes:\n{changes}\n\nInstall this update?", "_Install"):
+            self._set_update_busy(False, "Update available, not installed.")
             return False
-        self.update_status.set_text("Installation de la mise à jour…")
+        self.update_status.set_text("Installing the update…")
 
         def worker():
             result, failure, updated = None, None, False
@@ -1311,7 +1303,7 @@ class OcrWindow(Gtk.Window):
             except ocr_update.UpdateError as exc:
                 failure, updated = str(exc), exc.code_updated
             except Exception as exc:  # noqa: BLE001 - never leave the window busy
-                failure = f"Erreur inattendue : {type(exc).__name__} : {exc}"
+                failure = f"Unexpected error: {type(exc).__name__}: {exc}"
             GLib.idle_add(self._update_applied, target, result, failure, updated)
 
         threading.Thread(target=worker, daemon=True).start()
@@ -1321,24 +1313,24 @@ class OcrWindow(Gtk.Window):
         if self.closed:
             return False
         if error and not updated:
-            self._set_update_busy(False, "Échec de la mise à jour.")
-            self.inform("Mise à jour impossible", error, error=True)
+            self._set_update_busy(False, "The update failed.")
+            self.inform("Update not possible", error, error=True)
             return False
         if error:
-            self._set_update_busy(False, f"Version {version} installée, mais le lanceur du menu n'a pas été "
-                                         "réinstallé (relancer install.sh).")
-            self.inform("Mise à jour installée avec un avertissement", error, error=True)
+            self._set_update_busy(False, f"Version {version} installed, but the menu launcher was not "
+                                         "installed again (run install.sh).")
+            self.inform("Update installed with a warning", error, error=True)
         else:
-            self._set_update_busy(False, f"Version {version} installée (commit {commit}) ; "
-                                         "redémarrage nécessaire.")
+            self._set_update_busy(False, f"Version {version} installed (commit {commit}); "
+                                         "restart needed.")
         try:
             changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
             markdown_to_buffer(self.changelog_view.get_buffer(), changelog)
         except OSError:
             pass
-        if self.ask("Mise à jour installée",
-                    f"La version {version} est installée. Redémarrer OCR maintenant pour l'utiliser ?",
-                    "_Redémarrer"):
+        if self.ask("Update installed",
+                    f"Version {version} is installed. Restart OCR now to use it?",
+                    "_Restart"):
             self.restart()
         return False
 

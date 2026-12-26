@@ -40,7 +40,7 @@ class InstallTest(unittest.TestCase):
 
     def test_launcher_declares_the_document_types(self):
         if not (self.bin / "update-desktop-database").exists():
-            self.skipTest("update-desktop-database absent")
+            self.skipTest("update-desktop-database is missing")
         completed = self.install()
         self.assertEqual(completed.returncode, 0, completed.stderr)
         desktop = self.home / ".local/share/applications/ocr.desktop"
@@ -57,23 +57,23 @@ class InstallTest(unittest.TestCase):
     def test_missing_enchant_is_reported(self):
         completed = self.install()
         self.assertEqual(completed.returncode, 0)
-        self.assertIn("enchant-2 est absent", completed.stderr)
-        self.assertIn("avec des avertissements", completed.stdout)
+        self.assertIn("enchant-2 is missing", completed.stderr)
+        self.assertIn("with warnings", completed.stdout)
         self.assertNotIn("ocrmypdf", completed.stderr.lower())
 
     def test_missing_french_dictionary_is_reported(self):
         # enchant-2 that only knows English
         completed = self.install('case "$*" in *en_US*) cat >/dev/null; exit 0;; esac\nexit 1\n')
-        self.assertIn("aucun dictionnaire français", completed.stderr)
-        self.assertNotIn("aucun dictionnaire anglais", completed.stderr)
-        self.assertNotIn("enchant-2 est absent", completed.stderr)
+        self.assertIn("no French dictionary", completed.stderr)
+        self.assertNotIn("no English dictionary", completed.stderr)
+        self.assertNotIn("enchant-2 is missing", completed.stderr)
 
     def test_dictionaries_present(self):
         if not shutil.which("enchant-2"):
-            self.skipTest("enchant-2 absent")
+            self.skipTest("enchant-2 is missing")
         completed = self.install("real")
         self.assertNotIn("enchant-2", completed.stderr)
-        self.assertNotIn("dictionnaire", completed.stderr)
+        self.assertNotIn("dictionary", completed.stderr)
 
 
 if __name__ == "__main__":

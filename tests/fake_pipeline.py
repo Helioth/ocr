@@ -39,7 +39,7 @@ def convert(job, first):
     wanted = os.environ.get("FAKE_PASSWORD")
     if wanted and job.get("password") != wanted:
         given = bool(job.get("password"))
-        emit("error", message="Mot de passe incorrect." if given else "Protégé par un mot de passe.",
+        emit("error", message="Wrong password." if given else "Protected by a password.",
              workdir=None, reason="bad_password" if given else "password")
         return None
     if mode == "stubborn":
@@ -50,7 +50,7 @@ def convert(job, first):
         time.sleep(60)
         return 0
     emit("log", level="info", message="PDF : fake.pdf — 2 pages")
-    emit("stage", number=2, total=4, label="Reconnaissance du texte (PaddleOCR)")
+    emit("stage", number=2, total=4, label="Recognising the text (PaddleOCR)")
     if first:
         emit("log", level="info", message="Initialisation de PaddleOCR…")
     emit("progress", fraction=0.25)
@@ -72,12 +72,12 @@ def convert(job, first):
         return 3
     if mode == "error":
         emit("log", level="warning", message="Page 2 : attention")
-        emit("error", message="pdftoppm (page 1) a échoué (code 1).", workdir="/tmp/ocr-work-kept")
+        emit("error", message="pdftoppm (page 1) failed (status 1).", workdir="/tmp/ocr-work-kept")
         return None
     emit("stage", number=4, total=4, label="Assemblage")
     emit("progress", fraction=1.0)
     with open(output, "w", encoding="utf-8") as handle:
-        handle.write("texte\n")
+        handle.write("text\n")
     emit("done", output=output, pages=2, characters=6, footers=1, page_numbers=1, corrections=3, seconds=0.2)
     return 1 if mode == "done_then_fail" else None
 

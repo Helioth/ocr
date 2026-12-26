@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Installs (or refreshes) the "OCR" entry of the Linux Mint application menu.
+# Installs (or refreshes) the "OCR" entry of the application menu.
 # Run again after moving the folder; the in-app update runs it automatically.
+# Nothing is installed outside the home folder, and no package either: what
+# is missing is only reported, with the command of the distribution in use.
 set -euo pipefail
 
 APP_DIR="$(dirname "$(readlink -f "$0")")"
@@ -13,22 +15,26 @@ ICON_FILE="$APP_DIR/assets/icons/ocr-256.png"
 # The Exec line quotes the path; these characters would need escaping there.
 case "$APP_DIR" in
     *[\"\`\$\\%]*)
-        echo "Le chemin d'installation contient un caractère non pris en charge (\" \` \$ \\ %) : $APP_DIR" >&2
+        echo "The installation path holds an unsupported character (\" \` \$ \\ %): $APP_DIR" >&2
         exit 1
         ;;
 esac
 
 if [[ ! -x "$PYTHON" ]]; then
-    echo "Python système introuvable : $PYTHON" >&2
+    echo "System Python not found: $PYTHON" >&2
     exit 1
 fi
+# The command (or the description) that installs what is missing here.
+hint() {
+    "$PYTHON" -B "$APP_DIR/ocr_system.py" "$@"
+}
 if ! "$PYTHON" -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' 2>/dev/null; then
-    echo "GTK3 pour Python est absent : sudo apt install python3-gi gir1.2-gtk-3.0" >&2
+    echo "GTK 3 for Python is missing: $(hint gtk)" >&2
     exit 1
 fi
 for size in 16 22 24 32 48 64 96 128 256; do
     if [[ ! -s "$APP_DIR/assets/icons/ocr-${size}.png" ]]; then
-        echo "Icône manquante : $APP_DIR/assets/icons/ocr-${size}.png" >&2
+        echo "Missing icon: $APP_DIR/assets/icons/ocr-${size}.png" >&2
         exit 1
     fi
 done
@@ -38,7 +44,7 @@ done
 warnings=0
 for tool in pdfinfo pdftoppm pdftotext pdffonts pdfimages; do
     if ! command -v "$tool" >/dev/null 2>&1; then
-        echo "Attention : $tool est absent (sudo apt install poppler-utils)." >&2
+        echo "Warning: $tool is missing ($(hint poppler))." >&2
         warnings=1
     fi
 done
@@ -54,26 +60,25 @@ has_dictionary() {
     return 1
 }
 if ! command -v enchant-2 >/dev/null 2>&1; then
-    echo "Attention : enchant-2 est absent : les mots coupés en fin de ligne seront recollés sans" \
-         "dictionnaire et la correction LLM sera impossible (sudo apt install enchant-2 hunspell-fr" \
-         "hunspell-en-us)." >&2
+    echo "Warning: enchant-2 is missing: words cut at a line end will be joined without a dictionary," \
+         "and the LLM correction will not be possible ($(hint dictionaries))." >&2
     warnings=1
 else
     if ! has_dictionary fr_CH fr_FR fr; then
-        echo "Attention : aucun dictionnaire français pour enchant-2 (sudo apt install hunspell-fr)." >&2
+        echo "Warning: no French dictionary for enchant-2 ($(hint french))." >&2
         warnings=1
     fi
     if ! has_dictionary en_US en_GB; then
-        echo "Attention : aucun dictionnaire anglais pour enchant-2 (sudo apt install hunspell-en-us)." >&2
+        echo "Warning: no English dictionary for enchant-2 ($(hint english))." >&2
         warnings=1
     fi
 fi
 if [[ ! -x "$PADDLE_PYTHON" ]] || ! "$PADDLE_PYTHON" -c 'import paddleocr' >/dev/null 2>&1; then
-    echo "Attention : PaddleOCR est introuvable avec $PADDLE_PYTHON (voir README.md)." >&2
+    echo "Warning: PaddleOCR was not found with $PADDLE_PYTHON (see README.md)." >&2
     warnings=1
 fi
 if ! command -v ollama >/dev/null 2>&1; then
-    echo "Attention : Ollama est absent ; seule la conversion sans LLM sera possible." >&2
+    echo "Warning: Ollama is missing; only the conversion without LLM will be possible." >&2
     warnings=1
 fi
 
@@ -84,8 +89,8 @@ cat > "$temporary" <<EOF
 Version=1.0
 Type=Application
 Name=OCR
-GenericName=Extraction du texte d'un PDF
-Comment=Convertit des PDF numérisés ou des images en fichiers texte (PaddleOCR, correction LLM locale facultative)
+GenericName=Text extraction from scanned documents
+Comment=Converts scanned PDFs or images to text files (PaddleOCR, optional local LLM correction)
 Exec=$PYTHON "$APP_DIR/ocr_app.py" %F
 Icon=$ICON_FILE
 Terminal=false
@@ -93,7 +98,7 @@ Categories=Office;
 MimeType=application/pdf;image/png;image/jpeg;image/tiff;image/bmp;image/webp;
 StartupNotify=true
 StartupWMClass=OCR
-Keywords=OCR;PDF;texte;PaddleOCR;Ollama;LLM;scan;
+Keywords=OCR;PDF;text;PaddleOCR;Ollama;LLM;scan;
 EOF
 chmod 0644 "$temporary"
 mv -f "$temporary" "$DESKTOP_FILE"
@@ -104,8 +109,8 @@ if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$APPLICATIONS_DIR" >/dev/null 2>&1 || true
 fi
 
-echo "Lanceur installé : $DESKTOP_FILE (menu Bureautique → OCR)"
-echo "Démarrage : $PYTHON $APP_DIR/ocr_app.py"
+echo "Launcher installed: $DESKTOP_FILE (application menu, Office → OCR)"
+echo "To start it: $PYTHON $APP_DIR/ocr_app.py"
 if [[ $warnings -ne 0 ]]; then
-    echo "Installation terminée avec des avertissements (voir ci-dessus)."
+    echo "Installation finished with warnings (see above)."
 fi

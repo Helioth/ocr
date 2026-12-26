@@ -83,21 +83,21 @@ class UpdateTest(unittest.TestCase):
 
     def test_dirty_tracked_file_blocks(self):
         self.publish()
-        (self.installed / "ocr_version.py").write_text("modifié\n")
+        (self.installed / "ocr_version.py").write_text("changed\n")
         result = ocr_update.check(self.installed)
         self.assertEqual(result.dirty, ["ocr_version.py"])
         with self.assertRaises(ocr_update.UpdateError) as caught:
             ocr_update.apply(self.installed, result)
         self.assertIn("ocr_version.py", str(caught.exception))
-        self.assertEqual((self.installed / "ocr_version.py").read_text(), "modifié\n")
+        self.assertEqual((self.installed / "ocr_version.py").read_text(), "changed\n")
 
     def test_untracked_file_does_not_block(self):
         self.publish()
-        (self.installed / "notes.txt").write_text("à moi\n")
+        (self.installed / "notes.txt").write_text("mine\n")
         result = ocr_update.check(self.installed)
         self.assertEqual(result.dirty, [])
         ocr_update.apply(self.installed, result, install=False)
-        self.assertEqual((self.installed / "notes.txt").read_text(), "à moi\n")
+        self.assertEqual((self.installed / "notes.txt").read_text(), "mine\n")
 
     def test_local_commits_ahead(self):
         (self.installed / "local.txt").write_text("x")
@@ -112,14 +112,14 @@ class UpdateTest(unittest.TestCase):
         (self.installed / "local.txt").write_text("x")
         run("git", "add", "local.txt", cwd=self.installed)
         run("git", "commit", "-m", "local", cwd=self.installed)
-        with self.assertRaisesRegex(ocr_update.UpdateError, "divergé"):
+        with self.assertRaisesRegex(ocr_update.UpdateError, "diverged"):
             ocr_update.check(self.installed)
 
     def test_head_moved_since_check(self):
         self.publish()
         result = ocr_update.check(self.installed)
         run("git", "pull", "--ff-only", cwd=self.installed)
-        with self.assertRaisesRegex(ocr_update.UpdateError, "changé depuis la vérification"):
+        with self.assertRaisesRegex(ocr_update.UpdateError, "changed since the check"):
             ocr_update.apply(self.installed, result, install=False)
 
     def test_install_failure_is_reported(self):
@@ -135,7 +135,7 @@ class UpdateTest(unittest.TestCase):
         self.publish()
         with mock.patch.object(ocr_update.subprocess, "run",
                                side_effect=subprocess.TimeoutExpired(["git"], 30)):
-            with self.assertRaisesRegex(ocr_update.UpdateError, "délai dépassé"):
+            with self.assertRaisesRegex(ocr_update.UpdateError, "timed out"):
                 ocr_update._is_ancestor(self.installed, "a", "b")
         result = ocr_update.check(self.installed)
         with self.assertRaises(ocr_update.UpdateError) as caught:
@@ -144,23 +144,23 @@ class UpdateTest(unittest.TestCase):
         self.assertFalse(caught.exception.code_updated)
 
     def test_unreachable_remote(self):
-        run("git", "remote", "set-url", "origin", str(self.remote) + "-absent", cwd=self.installed)
-        with self.assertRaisesRegex(ocr_update.UpdateError, "Impossible de joindre GitHub"):
+        run("git", "remote", "set-url", "origin", str(self.remote) + "-missing", cwd=self.installed)
+        with self.assertRaisesRegex(ocr_update.UpdateError, "GitHub cannot be reached"):
             ocr_update.check(self.installed)
 
     def test_not_a_clone_and_detached_head(self):
-        with self.assertRaisesRegex(ocr_update.UpdateError, "clone Git"):
-            ocr_update.check(self.installed / "absent")
+        with self.assertRaisesRegex(ocr_update.UpdateError, "Git clone"):
+            ocr_update.check(self.installed / "missing")
         run("git", "checkout", "--detach", cwd=self.installed)
-        with self.assertRaisesRegex(ocr_update.UpdateError, "détachée"):
+        with self.assertRaisesRegex(ocr_update.UpdateError, "detached"):
             ocr_update.check(self.installed)
 
     def test_installed_state(self):
         state = ocr_update.installed_state(self.installed)
         self.assertTrue(state.is_git)
         self.assertRegex(state.commit, r"^[0-9a-f]{7,}$")
-        self.assertRegex(state.date, r"^\d\d\.\d\d\.\d{4}$")
-        self.assertFalse(ocr_update.installed_state(self.installed / "absent").is_git)
+        self.assertRegex(state.date, r"^\d{4}-\d\d-\d\d$")
+        self.assertFalse(ocr_update.installed_state(self.installed / "missing").is_git)
 
     def test_version_in_source(self):
         self.assertEqual(ocr_update.version_in_source('X = 1\nAPP_VERSION = "2.3.4"\n'), "2.3.4")

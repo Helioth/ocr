@@ -36,7 +36,7 @@ FAKE_SUITE = {
     """,
     "test_gamma.py": """
         import unittest
-        raise unittest.SkipTest("outil absent")
+        raise unittest.SkipTest("tool missing")
     """,
 }
 
@@ -45,7 +45,7 @@ class ParallelTest(unittest.TestCase):
 
     def setUp(self):
         if os.environ.get("OCR_PARALLEL_FAKE"):  # a runner that would ignore ROOT: no runs within runs
-            self.skipTest("lancé par la suite factice")
+            self.skipTest("run by the fake suite")
 
     def run_fake_suite(self, **environment):
         with tempfile.TemporaryDirectory() as root:
@@ -61,8 +61,8 @@ class ParallelTest(unittest.TestCase):
     def test_a_skipped_module_counts_as_one_skipped_test(self):
         status, report = self.run_fake_suite()
         self.assertEqual(status, 0, report)
-        self.assertIn("module ignoré en entier : tests.test_gamma", report)
-        self.assertIn("8 tests sur 8 attendus, dont 1 ignorés", report)
+        self.assertIn("module skipped as a whole: tests.test_gamma", report)
+        self.assertIn("8 tests of 8 expected, 1 skipped", report)
         self.assertTrue(report.rstrip().endswith(": OK"), report)
 
     def test_a_process_that_ends_early_fails_the_run(self):
@@ -70,13 +70,13 @@ class ParallelTest(unittest.TestCase):
         # Alpha 1, Alpha 3, Beta b, Beta d: Beta d is lost with its process.
         status, report = self.run_fake_suite(FAKE_EXIT="1")
         self.assertEqual(status, 1, report)
-        self.assertIn("processus 1/2 en échec : 4 tests attendus, aucun résumé unittest", report)
-        self.assertIn("processus 2/2 : OK", report)
-        self.assertTrue(report.rstrip().endswith(": ÉCHEC"), report)
+        self.assertIn("process 1/2 failed: 4 tests expected, no unittest summary", report)
+        self.assertIn("process 2/2: OK", report)
+        self.assertTrue(report.rstrip().endswith(": FAILED"), report)
 
     def test_fewer_tests_run_than_given_fails(self):
         ok, line, ran, skipped = parallel.check_process("..\nRan 2 tests in 0.01s\n\nOK\n", 0, 3)
-        self.assertEqual((ok, line, ran), (False, "3 tests attendus, 2 lancés", 2))
+        self.assertEqual((ok, line, ran), (False, "3 tests expected, 2 run", 2))
         ok, line, ran, skipped = parallel.check_process("s..\nRan 3 tests in 0.01s\n\nOK (skipped=1)\n", 0, 3)
         self.assertEqual((ok, line, ran, skipped), (True, "OK (skipped=1)", 3, 1))
         ok, line, ran, skipped = parallel.check_process("F..\nRan 3 tests in 0.01s\n\nFAILED (failures=1)\n", 1, 3)

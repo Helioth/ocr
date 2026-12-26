@@ -127,21 +127,21 @@ class GuiTest(unittest.TestCase):
         self.assertEqual(ids, [ocr_app.NO_MODEL_ID, sep, "gemma3:4b", "llama3.2:3b",
                                sep, "glm-ocr:latest", "qwen2.5-coder:7b", "qwen3:0.6b"])
         labels = dict(rows)
-        self.assertIn("conseillé", labels[ocr_app.NO_MODEL_ID])
-        self.assertIn("recommandé pour la correction", labels["gemma3:4b"])
-        self.assertIn("3,9 milliards", labels["gemma3:4b"])
-        self.assertIn("0,8 milliard de", labels["qwen3:0.6b"])  # singular below 2
-        self.assertIn("0,9 milliard de", labels["glm-ocr:latest"])
-        self.assertIn("généraliste", labels["llama3.2:3b"])
-        self.assertIn("programmation", labels["qwen2.5-coder:7b"])
+        self.assertIn("recommended", labels[ocr_app.NO_MODEL_ID])
+        self.assertIn("recommended for the correction", labels["gemma3:4b"])
+        self.assertIn("3.9 billion parameters", labels["gemma3:4b"])
+        self.assertIn("0.8 billion parameters", labels["qwen3:0.6b"])
+        self.assertIn("0.9 billion parameters", labels["glm-ocr:latest"])
+        self.assertIn("general-purpose", labels["llama3.2:3b"])
+        self.assertIn("made for programming", labels["qwen2.5-coder:7b"])
         self.assertIn("images", labels["glm-ocr:latest"])
-        self.assertIn("très petit", labels["qwen3:0.6b"])
+        self.assertIn("very small", labels["qwen3:0.6b"])
         for name in ("glm-ocr:latest", "qwen2.5-coder:7b", "qwen3:0.6b"):
-            self.assertIn("peu adapté", labels[name])
+            self.assertIn("not well suited", labels[name])
         self.assertEqual(window.selected_model(), ocr_app.NO_MODEL_ID, "no correction by default (measured)")
         tooltip = window.model_combo.get_tooltip_text()
-        self.assertIn("0,71 à 0,67 %", tooltip)  # the measure of bench/README.md, the duration of README.md
-        self.assertIn("20 à 35 s de plus par page envoyée", tooltip)
+        self.assertIn("0.71 to 0.67%", tooltip)  # the measure of bench/README.md, the duration of README.md
+        self.assertIn("20 to 35 s more per page sent", tooltip)
         self.assertNotIn("minute", tooltip)
         self.assertFalse(window.start_button.get_sensitive(), "no document yet")
 
@@ -149,7 +149,7 @@ class GuiTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OLLAMA_HOST": "http://127.0.0.1:9"}):
             window = self.window(self.pdf)
         self.assertEqual([row[0] for row in window.model_store], [ocr_app.NO_MODEL_ID])
-        self.assertIn("injoignable", self.log_text(window))
+        self.assertIn("cannot be reached", self.log_text(window))
         self.assertTrue(window.start_button.get_sensitive())
 
     def test_model_list_failure_never_blocks(self):
@@ -198,16 +198,16 @@ class GuiTest(unittest.TestCase):
         ocr_app.save_settings({"last_model": "gemma3:4b", "last_folder": str(self.folder)})
         window = self.window()
         self.assertEqual(window.selected_model(), ocr_app.NO_MODEL_ID)
-        self.assertIn("Depuis la version 1.1.0", self.log_text(window))
+        self.assertIn("Since version 1.1.0", self.log_text(window))
         settings = json.loads(ocr_app.SETTINGS_FILE.read_text())
         self.assertEqual(settings["settings_version"], 2)
         self.assertEqual(settings["last_folder"], str(self.folder))
-        self.assertNotIn("Depuis la version", self.log_text(self.window()), "said once")
+        self.assertNotIn("Since version", self.log_text(self.window()), "said once")
 
     # -- one document ----------------------------------------------------
     def test_successful_run(self):
         window = self.window(self.pdf)
-        self.assertEqual(self.states(window), ["En attente"])
+        self.assertEqual(self.states(window), ["Waiting"])
         self.assertIn(str(self.output), window.store[0][ocr_app.COL_TOOLTIP])
         self.assertFalse(window.open_button.get_sensitive(), "no text yet")
         window.model_combo.set_active_id("llama3.2:3b")
@@ -218,12 +218,12 @@ class GuiTest(unittest.TestCase):
         self.assertTrue(window.cancel_button.get_sensitive())
         self.assertTrue(pump(lambda: not window.running))
         self.assertEqual(window.progress.get_fraction(), 1.0)
-        self.assertEqual(window.stage_label.get_text(), "Terminé.")
-        self.assertEqual(self.states(window), ["Terminé"])
+        self.assertEqual(window.stage_label.get_text(), "Done.")
+        self.assertEqual(self.states(window), ["Done"])
         log = self.log_text(window)
-        self.assertIn("Terminé en", log)
-        self.assertIn("2 pages, 6 caractères, 3 corrections LLM ; retirés : 1 en-tête ou pied de page "
-                      "et 1 numéro de page.", log)
+        self.assertIn("Done in", log)
+        self.assertIn("2 pages, 6 characters, 3 LLM corrections; removed: 1 header or footer "
+                      "and 1 page number.", log)
         self.assertNotIn("(s)", log)
         self.assertTrue(window.open_button.get_sensitive())
         self.assertTrue(window.start_button.get_sensitive())
@@ -233,15 +233,15 @@ class GuiTest(unittest.TestCase):
         self.assertEqual((run["input"], run["output"], run["overwrite"], run["password_given"]),
                          (str(self.pdf), str(self.output), False, False))
         self.assertEqual(self.messages, [])
-        self.assertEqual(self.notifications[0][0], "Conversion terminée")
-        self.assertRegex(self.notifications[0][1], r"^1 document converti en 00:0\d\.$")
-        self.assertIn("Reconnaissance du texte", ocr_app.RUN_LOG.read_text())
+        self.assertEqual(self.notifications[0][0], "Conversion finished")
+        self.assertRegex(self.notifications[0][1], r"^1 document converted in 00:0\d\.$")
+        self.assertIn("Recognising the text", ocr_app.RUN_LOG.read_text())
 
     def test_no_llm_by_default(self):
         window = self.window(self.pdf)
         self.run_to_end(window)
         self.assertEqual(self.runs()[0]["argv"][-1], "--no-llm")
-        self.assertNotIn("correction", self.log_text(window).split("Terminé en")[1])
+        self.assertNotIn("correction", self.log_text(window).split("Done in")[1])
 
     def test_no_notification_when_the_window_is_in_front(self):
         window = self.window(self.pdf, active=True)
@@ -281,8 +281,8 @@ class GuiTest(unittest.TestCase):
         self.answer = False
         window.start()
         self.assertFalse(window.running)
-        self.assertEqual(self.questions[0][0], "Le fichier texte existe déjà")
-        self.assertEqual(self.questions[0][2], "_Remplacer")
+        self.assertEqual(self.questions[0][0], "The text file already exists")
+        self.assertEqual(self.questions[0][2], "_Replace")
         self.assertEqual(self.output.read_text(), "ancien")
         self.answer = True
         self.run_to_end(window)
@@ -295,16 +295,16 @@ class GuiTest(unittest.TestCase):
         window.inform = lambda title, text, error=False: seen.append(
             (title, text, error, window.cancel_button.get_sensitive(), window.start_button.get_sensitive()))
         self.run_to_end(window)
-        self.assertEqual(window.stage_label.get_text(), "Échec.")
-        self.assertEqual(seen, [("La conversion a échoué", "pdftoppm (page 1) a échoué (code 1).", True,
+        self.assertEqual(window.stage_label.get_text(), "Failed.")
+        self.assertEqual(seen, [("The conversion failed", "pdftoppm (page 1) failed (status 1).", True,
                                  False, True)])
-        self.assertEqual(self.states(window), ["Échec"])
+        self.assertEqual(self.states(window), ["Failed"])
         log = self.log_text(window)
         self.assertIn("/tmp/ocr-work-kept", log)
         self.assertIn("Page 2 : attention", log)
         self.assertFalse(window.open_button.get_sensitive())
-        self.assertEqual(self.notifications[0][0], "La conversion a échoué")
-        self.assertRegex(self.notifications[0][1], r"^0 document converti en 00:0\d, 1 échec\.$")
+        self.assertEqual(self.notifications[0][0], "The conversion failed")
+        self.assertRegex(self.notifications[0][1], r"^0 documents converted in 00:0\d, 1 failed\.$")
 
     def test_crash_shows_stderr_and_keeps_the_work_folder(self):
         os.environ["FAKE_MODE"] = "crash"
@@ -314,12 +314,12 @@ class GuiTest(unittest.TestCase):
         window = self.window(self.pdf)
         self.run_to_end(window)
         message = self.messages[0][1]
-        self.assertIn("inattendue : code de sortie 3.", message)
+        self.assertIn("unexpectedly: exit status 3.", message)
         self.assertIn("RuntimeError: boum", message)
         # the engine's loading messages and their colour codes stay in the technical log
         self.assertNotIn("\x1b", message + self.log_text(window))
         self.assertNotIn("Creating model", message + self.log_text(window))
-        self.assertIn(f"journal technique : {ocr_app.RUN_LOG}", message)
+        self.assertIn(f"technical log: {ocr_app.RUN_LOG}", message)
         self.assertTrue(workdir.is_dir(), "a crashed run keeps its files for diagnosis")
         self.assertIn(str(workdir), self.log_text(window))
 
@@ -330,14 +330,14 @@ class GuiTest(unittest.TestCase):
         window = self.window(self.pdf)
         self.run_to_end(window)
         message = self.messages[0][1]
-        self.assertIn("arrêté de force par le système, souvent faute de mémoire (SIGKILL)", message)
+        self.assertIn("killed by the system, often for lack of memory (SIGKILL)", message)
         self.assertNotIn("code -9", message)
 
     def test_written_text_counts_even_if_the_exit_is_disturbed(self):
         os.environ["FAKE_MODE"] = "done_then_fail"
         window = self.window(self.pdf)
         self.run_to_end(window)
-        self.assertEqual(window.stage_label.get_text(), "Terminé.")
+        self.assertEqual(window.stage_label.get_text(), "Done.")
         self.assertEqual(self.messages, [])
         self.assertTrue(window.open_button.get_sensitive())
 
@@ -346,7 +346,7 @@ class GuiTest(unittest.TestCase):
         window = self.window(self.pdf)
         window.start()
         self.assertFalse(window.running)
-        self.assertIn("n'est pas un fichier", self.messages[0][1])
+        self.assertIn("is not a file", self.messages[0][1])
 
     def test_password_is_asked_and_kept_out_of_the_command_line(self):
         os.environ["FAKE_PASSWORD"] = "s3cret"
@@ -355,7 +355,7 @@ class GuiTest(unittest.TestCase):
         window = self.window(self.pdf)
         self.run_to_end(window)
         self.assertEqual(self.passwords, [("rapport annuel.pdf", False), ("rapport annuel.pdf", True)])
-        self.assertEqual(self.states(window), ["Terminé"])
+        self.assertEqual(self.states(window), ["Done"])
         self.assertEqual(self.messages, [])
         self.assertEqual([run["password_given"] for run in self.runs()], [False, True, True])
         self.assertNotIn("s3cret", self.argv_file.read_text())  # not on the command line
@@ -366,8 +366,8 @@ class GuiTest(unittest.TestCase):
         self.addCleanup(os.environ.pop, "FAKE_PASSWORD", None)
         window = self.window(self.pdf)
         self.run_to_end(window)
-        self.assertEqual(self.states(window), ["Échec — mot de passe"])
-        self.assertEqual(self.messages[0][1], "Protégé par un mot de passe.")
+        self.assertEqual(self.states(window), ["Failed — password"])
+        self.assertEqual(self.messages[0][1], "Protected by a password.")
 
     # -- several documents -----------------------------------------------
     def test_dropped_files_are_converted_one_after_the_other(self):
@@ -383,7 +383,7 @@ class GuiTest(unittest.TestCase):
                          ["rapport annuel.pdf", "lettre.png", "scan echec.pdf"])
         self.assertIn("notes.docx", self.log_text(window))
         self.run_to_end(window)
-        self.assertEqual(self.states(window), ["Terminé", "Terminé", "Échec"])
+        self.assertEqual(self.states(window), ["Done", "Done", "Failed"])
         runs = self.runs()
         self.assertEqual([run["input"] for run in runs], [str(self.pdf), str(second), str(failing)])
         # One pipeline process for the whole batch: PaddleOCR is loaded once.
@@ -391,11 +391,11 @@ class GuiTest(unittest.TestCase):
         self.assertEqual(self.log_text(window).count("Initialisation de PaddleOCR"), 1)
         self.assertTrue(self.output.is_file())
         self.assertTrue((self.folder / "lettre.txt").is_file())
-        self.assertEqual(window.stage_label.get_text(), "Terminé : 2 sur 3 convertis.")
-        self.assertIn("2 documents convertis, 1 échec", self.log_text(window))
-        self.assertEqual(self.messages[0][0], "1 document sur 3 non converti")
-        self.assertIn("scan echec.pdf : pdftoppm", self.messages[0][1])
-        self.assertEqual(self.notifications[0][0], "Conversion terminée avec des erreurs")
+        self.assertEqual(window.stage_label.get_text(), "Done: 2 of 3 converted.")
+        self.assertIn("2 documents converted, 1 failed", self.log_text(window))
+        self.assertEqual(self.messages[0][0], "1 of 3 documents not converted")
+        self.assertIn("scan echec.pdf: pdftoppm", self.messages[0][1])
+        self.assertEqual(self.notifications[0][0], "Conversion finished with errors")
         # A second run only redoes what is not converted yet.
         self.argv_file.unlink()
         failing.rename(self.folder / "scan.pdf")
@@ -445,13 +445,13 @@ class GuiTest(unittest.TestCase):
         self.answer = False
         window.start()
         self.assertFalse(window.running)
-        self.assertEqual(self.questions[0][0], "Dossier non modifiable")
-        self.assertEqual(self.questions[0][2], "_Choisir un autre dossier…")
+        self.assertEqual(self.questions[0][0], "Folder not writable")
+        self.assertEqual(self.questions[0][2], "Choo_se another folder…")
         self.answer, self.folder_choice = True, str(elsewhere)
         self.run_to_end(window)
         self.assertTrue((elsewhere / "relevé.txt").is_file())
-        self.assertEqual(self.states(window), ["Terminé"])
-        self.assertIn("n'est pas modifiable", self.log_text(window))
+        self.assertEqual(self.states(window), ["Done"])
+        self.assertIn("cannot be written to", self.log_text(window))
 
     def test_cancel_stops_the_queue(self):
         os.environ["FAKE_MODE"] = "slow"
@@ -461,12 +461,12 @@ class GuiTest(unittest.TestCase):
         window.start()
         self.assertTrue(pump(lambda: window.progress.get_fraction() > 0))
         self.assertAlmostEqual(window.progress.get_fraction(), 0.125, places=3)
-        self.assertTrue(window.stage_label.get_text().startswith("Document 1/2 — Étape 2/4"))
+        self.assertTrue(window.stage_label.get_text().startswith("Document 1/2 — Step 2/4"))
         window.cancel()
         self.assertFalse(window.cancel_button.get_sensitive())
         self.assertTrue(pump(lambda: not window.running, timeout=5))
-        self.assertEqual(window.stage_label.get_text(), "Annulé.")
-        self.assertEqual(self.states(window), ["Annulé", "En attente"])
+        self.assertEqual(window.stage_label.get_text(), "Cancelled.")
+        self.assertEqual(self.states(window), ["Cancelled", "Waiting"])
         self.assertEqual(self.messages, [])
         self.assertEqual(self.notifications, [])
         self.assertFalse(self.output.exists())
@@ -496,7 +496,7 @@ class GuiTest(unittest.TestCase):
             self.assertTrue(pump(lambda: workdir.is_dir() and window.progress.get_fraction() > 0))
             window.cancel()
             self.assertTrue(pump(lambda: not window.running, timeout=10))
-        self.assertEqual(window.stage_label.get_text(), "Annulé.")
+        self.assertEqual(window.stage_label.get_text(), "Cancelled.")
         self.assertFalse(workdir.exists(), "the GUI must remove the folder of a killed pipeline")
 
     # -- keyboard and language ---------------------------------------------
@@ -515,17 +515,17 @@ class GuiTest(unittest.TestCase):
                 widget.forall(collect)
 
         collect(window)
-        self.assertIs(labelled["Documents à convertir (_PDF ou images)"], window.tree)
-        self.assertIs(labelled["Dossier de _sortie"], window.beside_radio)
-        self.assertIs(labelled["_Format"], window.format_combo)
-        self.assertIs(labelled["Correc_tion LLM"], window.model_combo)
-        self.assertIs(labelled["_Lancer l'OCR"], window.start_button)
+        self.assertIs(labelled["Documents to convert (_PDF or images)"], window.tree)
+        self.assertIs(labelled["Output _folder"], window.beside_radio)
+        self.assertIs(labelled["Forma_t"], window.format_combo)
+        self.assertIs(labelled["LLM correctio_n"], window.model_combo)
+        self.assertIs(labelled["_Start OCR"], window.start_button)
         keys = [label.split("_")[1][0].lower() for label in labelled]
         self.assertEqual(len(keys), 14)
         self.assertEqual(len(keys), len(set(keys)), f"two controls share a shortcut: {sorted(keys)}")
 
-    def test_dialogs_are_in_french(self):
-        self.assertEqual(GLib.dgettext("gtk30", "_Cancel"), "A_nnuler", "GTK's own labels follow LANGUAGE")
+    def test_dialogs_are_in_english(self):
+        self.assertEqual(GLib.dgettext("gtk30", "_Cancel"), "_Cancel", "GTK's own labels follow LANGUAGE")
         window = ocr_app.OcrWindow()  # the real dialogs, not the stand-ins of self.window()
         self.addCleanup(window.destroy)
         self.assertTrue(pump(lambda: not window.models_loading))
@@ -539,28 +539,28 @@ class GuiTest(unittest.TestCase):
             return Gtk.ResponseType.CANCEL
 
         with mock.patch.object(Gtk.Dialog, "run", fake_run):
-            window.inform("Titre", "Texte", error=True)
-            window.ask("Titre", "Texte", "_Remplacer")
+            window.inform("Title", "Text", error=True)
+            window.ask("Title", "Text", "_Replace")
             self.assertIsNone(window.ask_password("a.pdf"))
             self.assertEqual(window.choose_files(), [])
-            self.assertIsNone(window.choose_folder("Dossier"))
-        self.assertEqual(labels, ["_Fermer", "_Annuler", "_Remplacer", "_Annuler", "_Ouvrir",
-                                  "_Annuler", "_Ajouter", "_Annuler", "_Choisir"])
+            self.assertIsNone(window.choose_folder("Folder"))
+        self.assertEqual(labels, ["_Close", "_Cancel", "_Replace", "_Cancel", "_Open",
+                                  "_Cancel", "_Add", "_Cancel", "Choo_se"])
 
     # -- versions and update ---------------------------------------------
     def test_update_unexpected_errors_never_leave_the_window_busy(self):
         window = self.window()
-        with mock.patch.object(ocr_update, "check", side_effect=RuntimeError("inattendu")):
+        with mock.patch.object(ocr_update, "check", side_effect=RuntimeError("unexpected")):
             window.check_update()
             self.assertTrue(pump(lambda: not window.update_busy))
-        self.assertIn("Erreur inattendue", self.messages[-1][1])
+        self.assertIn("Unexpected error", self.messages[-1][1])
         self.assertTrue(window.update_button.get_sensitive())
         checked = ocr_update.UpdateCheck(branch="main", local="a", remote="b", commits=["x"], remote_version="1.2.0")
         with mock.patch.object(ocr_update, "check", return_value=checked), \
                 mock.patch.object(ocr_update, "apply", side_effect=KeyError("y")):
             window.check_update()
             self.assertTrue(pump(lambda: not window.update_busy))
-        self.assertIn("Erreur inattendue", self.messages[-1][1])
+        self.assertIn("Unexpected error", self.messages[-1][1])
         self.assertTrue(window.update_button.get_sensitive())
 
     def test_update_installed_but_launcher_failed_still_offers_restart(self):
@@ -574,9 +574,9 @@ class GuiTest(unittest.TestCase):
             window.check_update()
             self.assertTrue(pump(lambda: not window.update_busy))
         self.assertIn("install.sh : boum", self.messages[-1][1])
-        self.assertEqual(self.questions[-1][2], "_Redémarrer")
+        self.assertEqual(self.questions[-1][2], "_Restart")
         self.assertEqual(restarted, [True])
-        self.assertIn("installée", window.update_status.get_text())
+        self.assertIn("installed", window.update_status.get_text())
 
     def test_versions_tab(self):
         window = self.window()
@@ -589,7 +589,7 @@ class GuiTest(unittest.TestCase):
     def test_update_flow(self):
         window = self.window()
         checked = ocr_update.UpdateCheck(branch="main", local="a" * 40, remote="b" * 40,
-                                         commits=["1.2.0 : nouveauté"], remote_version="1.2.0")
+                                         commits=["1.2.0: something new"], remote_version="1.2.0")
         restarted = []
         window.restart = lambda: restarted.append(True)
         with mock.patch.object(ocr_update, "check", return_value=checked), \
@@ -599,10 +599,10 @@ class GuiTest(unittest.TestCase):
             self.assertTrue(pump(lambda: not window.update_busy))
         apply.assert_called_once()
         self.assertIn("→ 1.2.0", self.questions[0][0])
-        self.assertIn("1.2.0 : nouveauté", self.questions[0][1])
-        self.assertEqual(self.questions[1][2], "_Redémarrer")
+        self.assertIn("1.2.0: something new", self.questions[0][1])
+        self.assertEqual(self.questions[1][2], "_Restart")
         self.assertEqual(restarted, [True])
-        self.assertIn("1.2.0 installée", window.update_status.get_text())
+        self.assertIn("1.2.0 installed", window.update_status.get_text())
 
     def test_update_declined_and_errors(self):
         window = self.window()
@@ -621,7 +621,7 @@ class GuiTest(unittest.TestCase):
         with mock.patch.object(ocr_update, "check", return_value=up_to_date):
             window.check_update()
             self.assertTrue(pump(lambda: not window.update_busy))
-        self.assertIn("Déjà à jour", window.update_status.get_text())
+        self.assertIn("Already up to date", window.update_status.get_text())
 
 
 if __name__ == "__main__":

@@ -697,6 +697,9 @@ CORRECTIONS_SCHEMA = {
     "required": ["corrections"],
 }
 
+# In French on purpose: the documents are mostly in French, and the figures of
+# bench/README.md were measured with this very text.  Do not translate it
+# without measuring again (bench/run_llm.py).
 PROMPT_HEADER = """\
 Tu es un correcteur OCR extrêmement conservateur.
 Le texte ci-dessous provient de la reconnaissance optique (OCR) d'un document numérisé.
@@ -798,12 +801,12 @@ def parse_llm_response(response_text):
     Accepts ``{"corrections": [...]}`` (the requested format) or a bare JSON
     array, optionally wrapped in a Markdown code fence and/or preceded by a
     ``<think>...</think>`` block.  Returns ``(corrections, problem)``:
-    a list (possibly empty) and ``None``, or ``None`` and a short French
+    a list (possibly empty) and ``None``, or ``None`` and a short
     description of why the answer could not be used.
     """
     text = _THINK_BLOCK.sub("", response_text or "").strip()
     if not text:
-        return None, "réponse vide"
+        return None, "empty answer"
     if text.startswith("```"):
         lines = text.splitlines()[1:]
         if lines and lines[-1].strip() == "```":
@@ -812,11 +815,11 @@ def parse_llm_response(response_text):
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError as exc:
-        return None, f"JSON invalide ou tronqué ({exc.msg}, position {exc.pos})"
+        return None, f"invalid or truncated JSON ({exc.msg}, position {exc.pos})"
     if isinstance(parsed, dict):
         parsed = parsed.get("corrections")
     if not isinstance(parsed, list):
-        return None, "le JSON ne contient pas de liste de corrections"
+        return None, "the JSON holds no list of corrections"
     return parsed, None
 
 
@@ -1048,9 +1051,9 @@ def _ocr_repair_problem(find, replace, unknown_words, page=None):
     find_tokens, find_trailing = _tokens(find)
     replace_tokens, replace_trailing = _tokens(replace)
     if not find_tokens or not replace_tokens:
-        return "texte vide"
+        return "empty text"
     if find_tokens[0][2] != replace_tokens[0][2] or find_trailing != replace_trailing:
-        return "modifie les espaces au bord du texte"
+        return "changes the spaces at the edge of the text"
     matcher = difflib.SequenceMatcher(None, [t[0] for t in find_tokens], [t[0] for t in replace_tokens],
                                       autojunk=False)
     # For each replacement token: ("equal", index in find) or ("changed", first find index of its group).
@@ -1060,9 +1063,9 @@ def _ocr_repair_problem(find, replace, unknown_words, page=None):
             origin.update({j: ("equal", i1 + (j - j1)) for j in range(j1, j2)})
             continue
         if tag == "insert":
-            return "ajoute du texte"
+            return "adds text"
         if tag == "delete":
-            return "supprime du texte"
+            return "removes text"
         origin.update({j: ("changed", i1) for j in range(j1, j2)})
         names = [t[0] for t in find_tokens[i1:i2]
                  if t[1] == "word" and _looks_like_name(t[0]) and not _is_protected(t[0])
@@ -1070,9 +1073,9 @@ def _ocr_repair_problem(find, replace, unknown_words, page=None):
         titled = [t[0] for t in find_tokens[i1:i2]
                   if t[1] == "word" and _looks_like_name(t[0]) and _after_title(context + find[:t[3]])]
         if titled:
-            return f"modifierait un nom propre ({titled[0]}, après un titre)"
+            return f"would change a proper name ({titled[0]}, after a title)"
         if names and not _name_repair_allowed(names, replace_tokens[j1:j2], page):
-            return f"modifierait un nom propre ({names[0]})"
+            return f"would change a proper name ({names[0]})"
         problem = _group_problem(find_tokens[i1:i2], replace_tokens[j1:j2], unknown_words)
         if problem:
             return problem
@@ -1088,17 +1091,17 @@ def _ocr_repair_problem(find, replace, unknown_words, page=None):
             if original_gap == " " and gap == "" and compound and unknown_words is not None \
                     and compound not in unknown_words:
                 continue  # « week- end » → « week-end »: a known compound cut at a line end
-            return "modifie les espaces ou la typographie"
+            return "changes the spacing or the typography"
         if left_kind == right_kind == "changed" and left_index == right_index:
             if gap not in ("", " "):  # inside a group: words glued or split
-                return "espaces multiples ou tabulation"
+                return "several spaces or a tab"
             continue
         # Edge of a changed group: the spacing with its neighbour is kept,
         # except for the usual missing space (« 1.1Fondamcntaux »).
         original_gap = find_tokens[right_index][2]
         if gap != original_gap and not (original_gap == "" and gap == " "
                                         and _space_may_be_inserted(replace_tokens, j)):
-            return "modifie les espaces autour de la correction"
+            return "changes the spaces around the correction"
     return None
 
 
@@ -1130,7 +1133,7 @@ def _case_problem(old, new):
         for k in range(size):
             before, after = old_text[a + k], new_text[b + k]
             if before != after and (before.islower() or a + k in starts):
-                return "change la casse d'une lettre"
+                return "changes the case of a letter"
     return None
 
 
@@ -1139,9 +1142,9 @@ def _group_problem(old, new, unknown_words):
     old_words = [t[0] for t in old if t[1] == "word"]
     new_words = [t[0] for t in new if t[1] == "word"]
     if not old_words:
-        return "ne change que des signes ou des chiffres"
+        return "changes signs or digits only"
     if any(_is_protected(w) for w in old_words):
-        return "modifierait un sigle, un mot en capitales ou un nom de marque"
+        return "would change an acronym, a word in capitals or a brand name"
     line_end_hyphens = {
         k for k, t in enumerate(old)
         if t[0] in _HYPHENS and t[2] == "" and 0 < k < len(old) - 1 and old[k - 1][1] == "word"
@@ -1151,10 +1154,10 @@ def _group_problem(old, new, unknown_words):
                  if t[1] == "sign" and t[0] not in _NOISE and k not in line_end_hyphens]
     new_signs = [t[0] for t in new if t[1] == "sign"]
     if old_signs != new_signs:
-        return "ajoute, retire ou change de la ponctuation"
+        return "adds, removes or changes punctuation"
     if [c for w in old_words for c in w if c in _APOSTROPHES] != \
             [c for w in new_words for c in w if c in _APOSTROPHES]:
-        return "change une apostrophe"
+        return "changes an apostrophe"
     old_letters = "".join(t[0] for t in old if t[1] != "sign").casefold()
     new_letters = "".join(t[0] for t in new if t[1] != "sign").casefold()
     case = _case_problem(old, new)
@@ -1166,33 +1169,33 @@ def _group_problem(old, new, unknown_words):
         # pieces may be words too: « collabo- rateurs »).  A real compound
         # (« porte- parole ») stays, « porteparole » being unknown.
         if old_letters != new_letters:
-            return "trait d'union de fin de ligne retiré avec d'autres changements"
+            return "line-end hyphen removed together with other changes"
         if unknown_words is None:
-            return "ne change que la casse, la ponctuation ou les espaces (invérifiable sans dictionnaire)"
+            return "changes only case, punctuation or spaces (cannot be checked without a dictionary)"
         if any(w in unknown_words for w in new_words):
-            return "la correction contient un mot inconnu des dictionnaires"
+            return "the correction holds a word unknown to the dictionaries"
         if any(f"{old[k - 1][0]}-{old[k + 1][0]}" not in unknown_words for k in line_end_hyphens):
-            return "mot composé : le trait d'union doit rester (« week-end »)"
+            return "compound word: the hyphen must stay (as in “week-end”)"
         return None
     if unknown_words is not None:
         if any(w not in unknown_words for w in old_words):
-            return "modifierait un mot correct"
+            return "would change a correct word"
         if any(w in unknown_words for w in new_words):
-            return "la correction contient un mot inconnu des dictionnaires"
+            return "the correction holds a word unknown to the dictionaries"
     elif old_letters == new_letters:
-        return "ne change que la casse, la ponctuation ou les espaces (invérifiable sans dictionnaire)"
+        return "changes only case, punctuation or spaces (cannot be checked without a dictionary)"
     budget = _letter_budget(old_letters)
     if len(old_words) == len(new_words):
         # « rn » read for « m » is the classic OCR confusion, possibly twice.
         candidates = [c for c in {old_letters, old_letters.replace("rn", "m")}
                       if abs(len(c) - len(new_letters)) <= 1]
         if not candidates:
-            return "ajoute ou retire plus d'une lettre"
+            return "adds or removes more than one letter"
         if min(_edit_distance(c, new_letters) for c in candidates) > budget:
-            return "correction trop éloignée du texte reconnu"
+            return "correction too far from the recognised text"
     elif len(old_letters) != len(new_letters) or \
             sum(a != b for a, b in zip(old_letters, new_letters)) > budget:
-        return "mots collés ou coupés avec des lettres ajoutées ou retirées"
+        return "words glued or split with letters added or removed"
     return None
 
 
@@ -1207,27 +1210,27 @@ def _at_word_boundaries(text, find):
 def _rejection_reason(correction, text, corrected, seen_find, unknown_words):
     """Why a proposed correction must not be applied, or None if it is safe."""
     if not isinstance(correction, dict):
-        return "pas un objet {find, replace}"
+        return "not a {find, replace} object"
     find, replace = correction.get("find"), correction.get("replace")
     if not isinstance(find, str) or not isinstance(replace, str) or not find or not replace:
-        return "champ find ou replace absent ou vide"
+        return "find or replace field missing or empty"
     if find == replace:
-        return "find et replace identiques"
+        return "find and replace are identical"
     if any(c in s for s in (find, replace) for c in "\r\n"):
-        return "saut de ligne"
+        return "line break"
     if len(find) > MAX_FIELD_LENGTH or len(replace) > MAX_FIELD_LENGTH:
-        return f"plus de {MAX_FIELD_LENGTH} caractères"
+        return f"more than {MAX_FIELD_LENGTH} characters"
     if find in seen_find:
-        return "find déjà utilisé"
+        return "find already used"
     occurrences = text.count(find)
     if occurrences == 0:
-        return "find absent du texte"
+        return "find not in the text"
     if occurrences > 1 or corrected.count(find) != 1:
-        return "find pas unique dans la page"
+        return "find not unique in the page"
     if not _at_word_boundaries(corrected, find):
-        return "find commence ou finit au milieu d'un mot"
+        return "find starts or ends inside a word"
     if numeric_signature(find) != numeric_signature(replace):
-        return "modifie des nombres"
+        return "changes numbers"
     return _ocr_repair_problem(find, replace, unknown_words, corrected)
 
 
@@ -1354,12 +1357,12 @@ def output_path_for(pdf_path, markdown=False, folder=None):
 INPUT_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
 
 
-def french_number(value, decimals=1):
-    """3.94 -> « 3,9 » (decimal comma)."""
-    return f"{value:.{decimals}f}".replace(".", ",")
+def format_number(value, decimals=1):
+    """3.94 -> "3.9"."""
+    return f"{value:.{decimals}f}"
 
 
 def plural(count, singular, plural_form=None):
-    """« 1 page », « 2 pages », « 0 page » (French: 0 and 1 are singular)."""
-    word = singular if abs(count) < 2 else (plural_form or singular + "s")
+    """"1 page", "2 pages", "0 pages"."""
+    word = singular if abs(count) == 1 else (plural_form or singular + "s")
     return f"{count} {word}"

@@ -51,13 +51,13 @@ def check_process(output, returncode, expected):
     ``expected`` tests."""
     summaries = list(SUMMARY.finditer(output))
     if not summaries:
-        return False, f"{expected} tests attendus, aucun résumé unittest (processus interrompu ?)", 0, 0
+        return False, f"{expected} tests expected, no unittest summary (process interrupted?)", 0, 0
     last = summaries[-1]
     ran = int(last.group(1))
     skipped = re.search(r"skipped=(\d+)", last.group(3))
     skipped = int(skipped.group(1)) if skipped else 0
     if ran != expected:
-        return False, f"{expected} tests attendus, {ran} lancés", ran, skipped
+        return False, f"{expected} tests expected, {ran} run", ran, skipped
     return returncode == 0 and last.group(2) == "OK", output.rstrip().splitlines()[-1], ran, skipped
 
 
@@ -77,21 +77,21 @@ def main(argv=None):
                  for share in shares]
     ran, skipped, failed = len(skipped_modules), len(skipped_modules), False
     for module in skipped_modules:
-        print(f"module ignoré en entier : {module}", file=sys.stderr)
+        print(f"module skipped as a whole: {module}", file=sys.stderr)
     for k, (process, share) in enumerate(zip(processes, shares), 1):
         output = process.communicate()[0]
         ok, line, process_ran, process_skipped = check_process(output, process.returncode, len(share))
         ran, skipped = ran + process_ran, skipped + process_skipped
         if ok:
-            print(f"processus {k}/{len(processes)} : {line}", file=sys.stderr)
+            print(f"process {k}/{len(processes)}: {line}", file=sys.stderr)
         else:
             failed = True
-            print(f"--- processus {k}/{len(processes)} ---\n{output.rstrip()}\n"
-                  f"--- processus {k}/{len(processes)} en échec : {line}", file=sys.stderr)
+            print(f"--- process {k}/{len(processes)} ---\n{output.rstrip()}\n"
+                  f"--- process {k}/{len(processes)} failed: {line}", file=sys.stderr)
     expected = len(ids) + len(skipped_modules)
-    counts = f"{ran} tests sur {expected} attendus" + (f", dont {skipped} ignorés" if skipped else "")
-    print(f"\n{counts}, en {time.monotonic() - started:.1f} s ({len(processes)} processus) : "
-          f"{'ÉCHEC' if failed or ran != expected else 'OK'}", file=sys.stderr)
+    counts = f"{ran} tests of {expected} expected" + (f", {skipped} skipped" if skipped else "")
+    print(f"\n{counts}, in {time.monotonic() - started:.1f} s ({len(processes)} processes): "
+          f"{'FAILED' if failed or ran != expected else 'OK'}", file=sys.stderr)
     return 1 if failed or ran != expected else 0
 
 

@@ -5,7 +5,7 @@ Runs with the Python interpreter of the PaddleOCR virtual environment
 (``~/paddleocr/.venv/bin/python`` by default); the GUI starts it as a child
 process.  It can also be used on its own::
 
-    ~/paddleocr/.venv/bin/python ocr_pipeline.py document.pdf [autre.pdf …]
+    ~/paddleocr/.venv/bin/python ocr_pipeline.py document.pdf [other.pdf …]
 
 Steps, for each file:
 
@@ -23,7 +23,7 @@ Steps, for each file:
    ``<name>.txt`` (or ``.md``) next to the document or in --output-dir.
 
 Progress is reported as JSON lines on standard output when it is not a
-terminal (or with --json), as readable French text otherwise (or with
+terminal (or with --json), as readable text otherwise (or with
 --human).  Exit status: 0 success, 1 error (at least one file), 2 invalid
 arguments, 130 cancelled.
 """
@@ -49,13 +49,14 @@ from pathlib import Path
 import ocr_core
 import ocr_layout
 import ocr_ollama
+import ocr_system
 
 DPI = 300
 NUM_PREDICT = 1024
 LLM_TIMEOUT = 1800.0
 CACHE_ROOT = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ocr"
 WORK_ROOT = CACHE_ROOT / "work"
-CLI_LOG = CACHE_ROOT / "ligne-de-commande.log"
+CLI_LOG = CACHE_ROOT / "command-line.log"
 
 # PaddleOCR settings, chosen on the bench (bench/README.md):
 # - page orientation classifier on: pages scanned upside down or sideways are
@@ -125,7 +126,7 @@ class Cancelled(BaseException):
 
 
 class Reporter:
-    """Progress of the pipeline: JSON lines (GUI, scripts) or French text (terminal)."""
+    """Progress of the pipeline: JSON lines (GUI, scripts) or plain text (terminal)."""
 
     def __init__(self, stream, human=False):
         self.stream = stream
@@ -147,27 +148,27 @@ class Reporter:
         if kind == "file":
             line = f"\n[{fields['index']}/{fields['total']}] {fields['path']}"
         elif kind == "stage":
-            line = f"  Étape {fields['number']}/{fields['total']} : {fields['label']}"
+            line = f"  Step {fields['number']}/{fields['total']}: {fields['label']}"
         elif kind == "log":
-            prefix = "  Attention : " if fields.get("level") == "warning" else "    "
+            prefix = "  Warning: " if fields.get("level") == "warning" else "    "
             line = prefix + fields.get("message", "")
         elif kind == "done":
-            line = (f"  Terminé en {format_seconds(fields['seconds'])} → {fields['output']} "
+            line = (f"  Done in {format_seconds(fields['seconds'])} → {fields['output']} "
                     f"({ocr_core.plural(fields['pages'], 'page')}, "
-                    f"{ocr_core.plural(fields['characters'], 'caractère')})")
+                    f"{ocr_core.plural(fields['characters'], 'character')})")
             if fields.get("paddle_cache"):
-                line += (f"\n  Cache PaddleOCR : {fields['paddle_cache']['hits']} image(s) reprise(s), "
-                         f"{fields['paddle_cache']['misses']} lue(s) par PaddleOCR")
+                line += (f"\n  PaddleOCR cache: {ocr_core.plural(fields['paddle_cache']['hits'], 'image')} reused, "
+                         f"{fields['paddle_cache']['misses']} read by PaddleOCR")
         elif kind == "error":
-            line = "  Échec : " + fields.get("message", "")
+            line = "  Failed: " + fields.get("message", "")
             if fields.get("workdir"):
-                line += f"\n  Fichiers intermédiaires conservés : {fields['workdir']}"
-            line += f"\n  Journal technique : {CLI_LOG}"
+                line += f"\n  Intermediate files kept: {fields['workdir']}"
+            line += f"\n  Technical log: {CLI_LOG}"
         elif kind == "cancelled":
-            line = "  Annulé."
+            line = "  Cancelled."
         elif kind == "summary":
-            line = (f"\n{ocr_core.plural(fields['succeeded'], 'fichier converti', 'fichiers convertis')}, "
-                    f"{ocr_core.plural(fields['failed'], 'échec')}.")
+            line = (f"\n{ocr_core.plural(fields['succeeded'], 'file converted', 'files converted')}, "
+                    f"{fields['failed']} failed.")
         if line is not None:
             self.stream.write(line + "\n")
             self.stream.flush()
@@ -197,7 +198,7 @@ def format_seconds(seconds):
     return f"{hours} h {minutes:02d} min"
 
 
-french_number = ocr_core.french_number
+format_number = ocr_core.format_number
 
 
 # ---------------------------------------------------------------------------
@@ -287,8 +288,8 @@ def run_tool(args, what, timeout=None, env=None, check=True):
 
     The messages of a command that succeeds (warnings about a damaged PDF…)
     are relayed to stderr, the technical log.  Those of a command that fails
-    are not: the failure is reported in French, with the useful detail (the
-    caller translates it when ``check`` is False, PipelineError carries the
+    are not: the failure is reported in plain words, with the useful detail (the
+    caller words it when ``check`` is False, PipelineError carries the
     end of the output otherwise).
     """
     try:
@@ -297,15 +298,15 @@ def run_tool(args, what, timeout=None, env=None, check=True):
             stderr=subprocess.PIPE, text=True, errors="replace", timeout=timeout, env=env,
         )
     except FileNotFoundError:
-        raise PipelineError(f"{what} : programme introuvable ({args[0]}).") from None
+        raise PipelineError(f"{what}: program not found ({args[0]}).") from None
     except subprocess.TimeoutExpired:
-        raise PipelineError(f"{what} : délai dépassé ({timeout} s).") from None
+        raise PipelineError(f"{what}: timed out ({timeout} s).") from None
     if completed.returncode == 0 and completed.stderr:
         sys.stderr.write(completed.stderr)
         sys.stderr.flush()
     if check and completed.returncode != 0:
         detail = _tail(completed.stderr or completed.stdout)
-        raise PipelineError(f"{what} a échoué (code {completed.returncode}).\n{detail}".rstrip())
+        raise PipelineError(f"{what} failed (status {completed.returncode}).\n{detail}".rstrip())
     return completed
 
 
@@ -313,8 +314,8 @@ def check_tools():
     missing = [tool for tool in ("pdfinfo", "pdftoppm", "pdftotext", "pdffonts", "pdfimages")
                if shutil.which(tool) is None]
     if missing:
-        raise PipelineError("Programmes manquants : " + ", ".join(missing)
-                            + ".\nInstallation : sudo apt install poppler-utils")
+        raise PipelineError("Missing programs: " + ", ".join(missing)
+                            + ".\nTo install them: " + ocr_system.install_hint("poppler"))
 
 
 def check_model(model):
@@ -323,13 +324,13 @@ def check_model(model):
         installed = ocr_ollama.list_models()
     except ocr_ollama.OllamaError as exc:
         raise PipelineError(
-            f"{exc}\nDémarre Ollama (« systemctl start ollama » ou « ollama serve ») "
-            "ou choisis « Aucun » pour se passer des corrections LLM."
+            f"{exc}\nStart Ollama (“systemctl start ollama” or “ollama serve”), "
+            "or do without the LLM corrections (“None”, option --no-llm)."
         ) from None
     for candidate in (model, model + ":latest"):
         if candidate in installed:
             return candidate
-    raise PipelineError(f"Le modèle « {model} » n'est pas installé dans Ollama.")
+    raise PipelineError(f"The model “{model}” is not installed in Ollama.")
 
 
 def input_kind(path):
@@ -369,18 +370,18 @@ def pdf_page_count(pdf, password=None):
     if completed.returncode != 0:
         if "Incorrect password" in output:
             if password:
-                raise PipelineError(f"Mot de passe incorrect pour {pdf.name}.", reason="bad_password")
+                raise PipelineError(f"Wrong password for {pdf.name}.", reason="bad_password")
             raise PipelineError(
-                f"{pdf.name} est protégé par un mot de passe d'ouverture. Indique-le (option --password "
-                "en ligne de commande) ou enregistre une copie sans mot de passe.", reason="password")
-        raise PipelineError(f"{pdf.name} n'est pas un PDF valide ou il est endommagé "
-                            f"(pdfinfo : {_tail(output, 2)}).")
+                f"{pdf.name} is protected by an opening password. Give it (option --password "
+                "on the command line) or save a copy without a password.", reason="password")
+        raise PipelineError(f"{pdf.name} is not a valid PDF or it is damaged "
+                            f"(pdfinfo: {_tail(output, 2)}).")
     for line in completed.stdout.splitlines():
         if line.startswith("Pages:"):
             value = line.split(":", 1)[1].strip()
             if value.isdigit() and int(value) > 0:
                 return int(value)
-    raise PipelineError(f"{pdf.name} : nombre de pages introuvable ou nul.")
+    raise PipelineError(f"{pdf.name}: number of pages missing or zero.")
 
 
 def inspect_text_layer(pdf, password=None):
@@ -478,25 +479,25 @@ def text_layer_pages(info, pages, mode, coverage=None):
     logs, warnings = [], []
     if not with_text or mode == "ignore":
         if with_text:
-            logs.append("Le PDF contient déjà du texte : il est ignoré (option « ignorer »), "
-                        "les pages sont relues par l'OCR.")
+            logs.append("The PDF already holds text: it is ignored (option “ignore”), "
+                        "the pages are read by the OCR.")
         return set(), logs, warnings, set()
     if mode == "use":
         stamped = with_text & scanned
         if stamped:
-            warnings.append(f"{_page_list(stamped).capitalize()} : image numérisée dont seul le texte intégré "
-                            "est repris (option « utiliser ») ; ce texte peut être partiel (tampon, OCR d'un "
-                            "copieur).")
+            warnings.append(f"{_page_list(stamped).capitalize()}: scanned image of which only the embedded text "
+                            "is used (option “use”); that text may be partial (stamp, OCR of a "
+                            "copier).")
         return with_text, logs, warnings, set()
     if info["ocr_layer"]:
-        logs.append("Le PDF contient déjà du texte d'un OCR précédent : il est ignoré, les pages sont relues "
-                    "par l'OCR.")
+        logs.append("The PDF already holds the text of an earlier OCR: it is ignored, the pages are read "
+                    "again by the OCR.")
         return set(), logs, warnings, set()
     compared = with_text & scanned
     if compared:
-        logs.append(f"{_page_list(compared).capitalize()} : image pleine page qui contient aussi du texte "
-                    "intégré ; la page est lue par l'OCR, et son texte intégré n'est repris que s'il "
-                    "concorde avec cette lecture.")
+        logs.append(f"{_page_list(compared).capitalize()}: full-page image that also holds embedded "
+                    "text; it is read by the OCR, and the embedded text is used only if it "
+                    "agrees with that reading.")
     return with_text - scanned, logs, warnings, compared
 
 
@@ -525,7 +526,7 @@ def text_layer_raw_pages(pdf, password=None):
     try:
         root = ElementTree.fromstring(completed.stdout)
     except ElementTree.ParseError as exc:
-        raise PipelineError(f"Couche texte illisible ({exc}).") from None
+        raise PipelineError(f"Unreadable text layer ({exc}).") from None
     pages = []
     for page in root.iter():
         if not page.tag.endswith("page"):
@@ -566,7 +567,7 @@ def render_page(pdf, page, work, password=None):
               "-singlefile", str(pdf), str(prefix)], f"pdftoppm (page {page})", timeout=600)
     image = prefix.with_suffix(".ppm")
     if not image.is_file() or image.stat().st_size == 0:
-        raise PipelineError(f"pdftoppm n'a pas produit l'image de la page {page}.")
+        raise PipelineError(f"pdftoppm did not produce the image of page {page}.")
     return image
 
 
@@ -594,7 +595,7 @@ def image_pages(source, work, only=None):
     try:
         from PIL import Image, ImageSequence
     except ImportError:
-        raise PipelineError("Pillow est nécessaire pour lire les images (pip install pillow).") from None
+        raise PipelineError("Pillow is needed to read images (pip install pillow).") from None
     pages = []
     try:
         with Image.open(source) as image:
@@ -607,9 +608,9 @@ def image_pages(source, work, only=None):
                 (eight_bit_grey(frame) if wide else frame.convert("L" if grey else "RGB")).save(path)
                 pages.append(path)
     except OSError as exc:
-        raise PipelineError(f"Image illisible : {source.name} ({exc}).") from None
+        raise PipelineError(f"Unreadable image: {source.name} ({exc}).") from None
     if not pages:
-        raise PipelineError(f"Image vide : {source.name}.")
+        raise PipelineError(f"Empty image: {source.name}.")
     return pages
 
 
@@ -626,8 +627,8 @@ def load_paddle(worker, threads=None, settings=None):
         from paddleocr import PaddleOCR
     except ImportError as exc:
         raise PipelineError(
-            f"PaddleOCR n'est pas disponible pour {sys.executable} ({exc}).\n"
-            "Le pipeline doit être lancé avec le Python de l'environnement PaddleOCR."
+            f"PaddleOCR is not available for {sys.executable} ({exc}).\n"
+            "The pipeline must be run with the Python of the PaddleOCR environment."
         ) from None
     # Importing Paddle installs its own C++ handler for SIGTERM, which kills
     # the process at once: no clean-up, no "cancelled" message.  Take it back.
@@ -688,8 +689,8 @@ class _CachedResult(dict):
     def _check(self, key):
         if key not in self.fields:
             raise PaddleCacheFieldError(
-                f"« {key} » n'est pas gardé par le cache PaddleOCR : l'ajouter à PADDLE_RESULT_FIELDS ou "
-                "PADDLE_PREPROCESSOR_FIELDS et à PaddleCache._parts/_page (ocr_pipeline.py).")
+                f"“{key}” is not kept by the PaddleOCR cache: add it to PADDLE_RESULT_FIELDS or "
+                "PADDLE_PREPROCESSOR_FIELDS and to PaddleCache._parts/_page (ocr_pipeline.py).")
 
     def __getitem__(self, key):
         self._check(key)
@@ -766,9 +767,9 @@ class PaddleCache:
         try:
             import numpy  # noqa: F401
         except ImportError:
-            print("Cache PaddleOCR ignoré : numpy manque.", file=sys.stderr)
+            print("PaddleOCR cache ignored: numpy is missing.", file=sys.stderr)
             return None
-        print(f"Cache PaddleOCR (outil de mesure) : {folder}", file=sys.stderr)
+        print(f"PaddleOCR cache (measuring tool): {folder}", file=sys.stderr)
         return cls(folder, settings)
 
     def _file(self, path, options):
@@ -806,7 +807,7 @@ class PaddleCache:
             arrays["meta"] = numpy.array(json.dumps({"pages": pages}, ensure_ascii=False))
             stored = [self._page(arrays, k, page, path) for k, page in enumerate(pages)]
             if not all(_same_reading(a, b, path) for a, b in zip(result, stored)):
-                print(f"Cache PaddleOCR : résultat non gardé, il ne reviendrait pas identique ({path}).",
+                print(f"PaddleOCR cache: result not kept, it would not come back identical ({path}).",
                       file=sys.stderr)
                 return
             file = self._file(path, options)
@@ -815,7 +816,7 @@ class PaddleCache:
             numpy.savez_compressed(temporary, **arrays)
             os.replace(temporary, file)
         except Exception as exc:  # the cache is never a reason to lose a document
-            print(f"Cache PaddleOCR : résultat non gardé ({exc!r}).", file=sys.stderr)
+            print(f"PaddleOCR cache: result not kept ({exc!r}).", file=sys.stderr)
 
     @staticmethod
     def _parts(page, k, arrays, path):
@@ -1167,12 +1168,12 @@ def recover_list_numbers(areas, raw_pages, page_image, predict, work):
             image_path = page_image(index + 1)
             with Image.open(image_path) as image:
                 for k, (style, missing, box) in enumerate(wanted):
-                    crop = work / f"page-{index + 1:04d}-marge-{k}.png"
+                    crop = work / f"page-{index + 1:04d}-margin-{k}.png"
                     part = image.crop(box)
                     part.resize((part.width * NUMBER_ZOOM, part.height * NUMBER_ZOOM), Image.LANCZOS).save(crop)
                     crops.append((crop, style, missing, box))
         except Exception as exc:  # an extra reading: never a reason to lose the document
-            print(f"Page {index + 1} : seconde lecture des numéros impossible ({exc!r}).", file=sys.stderr)
+            print(f"Page {index + 1}: second reading of the numbers failed ({exc!r}).", file=sys.stderr)
             for crop, *_rest in crops:
                 crop.unlink(missing_ok=True)
             continue
@@ -1185,7 +1186,7 @@ def recover_list_numbers(areas, raw_pages, page_image, predict, work):
                 result = predict(str(crop), use_doc_orientation_classify=False)
                 part = raw_result(result[0], crop) if result else EMPTY_RESULT
             except Exception as exc:
-                print(f"Page {index + 1} : seconde lecture des numéros impossible ({exc!r}).", file=sys.stderr)
+                print(f"Page {index + 1}: second reading of the numbers failed ({exc!r}).", file=sys.stderr)
                 continue
             finally:
                 crop.unlink(missing_ok=True)
@@ -1318,7 +1319,7 @@ def correct_page(model, text, words, num_ctx, checker):
     if checker.available:
         unknown = checker.unknown(ocr_core.words_to_check(corrections))
         if unknown is None:
-            return text, [], [], "vérification orthographique en échec, aucune correction appliquée"
+            return text, [], [], "the spelling check failed, no correction applied"
     corrected, applied, rejected = ocr_core.apply_corrections(text, corrections, unknown_words=unknown)
     return corrected, applied, rejected, None
 
@@ -1411,48 +1412,48 @@ class Engine:
 
 # Causes of the lines dropped as not text of the page (ocr_layout.drop_garbled_boxes).
 GARBLED_CAUSES = {
-    "verso": "texte du verso vu par transparence (encre pâle, aucun mot connu)",
-    "illisible": "suite de lettres et de chiffres sans mot connu (verso ou taches lus comme du texte)",
+    "show-through": "text of the other side seen through the paper (pale ink, no known word)",
+    "unreadable": "letters and digits without any known word (other side or stains read as text)",
 }
 
 
 def _page_notes(number, total, page):
     """Messages about one analysed page: ``(infos, warnings)``."""
     infos, warnings = [], []
-    details = [ocr_core.plural(page.characters, "caractère")]
+    details = [ocr_core.plural(page.characters, "character")]
     if page.angle:
-        details.append(f"page tournée de {page.angle}° redressée")
+        details.append(f"page turned by {page.angle}°, set upright")
     if page.rejected_angle:
-        details.append(f"lue droite (elle se lit mieux ainsi que tournée de {page.rejected_angle}°)")
+        details.append(f"read upright (it reads better so than turned by {page.rejected_angle}°)")
     if abs(page.skew) >= 0.3:
-        details.append(f"inclinaison de {french_number(abs(page.skew))}° compensée")
+        details.append(f"skew of {format_number(abs(page.skew))}° compensated")
     if page.dropped:
-        details.append(f"{ocr_core.plural(page.dropped, 'tache écartée', 'taches écartées')}")
+        details.append(f"{ocr_core.plural(page.dropped, 'speck')} dropped")
     if page.garbled:
-        details.append(ocr_core.plural(len(page.garbled), "ligne écartée", "lignes écartées")
-                       + " (pas du texte de la page, voir ci-dessous)")
+        details.append(ocr_core.plural(len(page.garbled), "line dropped", "lines dropped")
+                       + " (not text of the page, see below)")
     if page.speck_dots:
-        details.append(ocr_core.plural(page.speck_dots, "point parasite retiré", "points parasites retirés")
-                       + " (tache lue comme un point entre deux mots)")
+        details.append(ocr_core.plural(page.speck_dots, "stray dot removed", "stray dots removed")
+                       + " (speck read as a dot between two words)")
     if page.number_fixes:
-        details.append(("nombres corrigés" if len(page.number_fixes) > 1 else "nombre corrigé")
-                       + " (lettre lue pour un chiffre) : "
+        details.append(("numbers corrected" if len(page.number_fixes) > 1 else "number corrected")
+                       + " (letter read for a digit): "
                        + ", ".join(f"{wrong} → {right}" for wrong, right in page.number_fixes))
     if page.word_fixes:
-        details.append(("mots corrigés" if len(page.word_fixes) > 1 else "mot corrigé")
-                       + " (accent ou lettre mal lus, d'après les dictionnaires) : "
+        details.append(("words corrected" if len(page.word_fixes) > 1 else "word corrected")
+                       + " (accent or letter misread, checked in the dictionaries): "
                        + ", ".join(f"{wrong} → {right}" for wrong, right in page.word_fixes))
-    infos.append(f"Page {number}/{total} : " + ", ".join(details) + ".")
+    infos.append(f"Page {number}/{total}: " + ", ".join(details) + ".")
     for cause, label in GARBLED_CAUSES.items():
         texts = [text for text, why in page.garbled if why == cause]
         if texts:
-            infos.append(f"Page {number} : {ocr_core.plural(len(texts), 'ligne écartée', 'lignes écartées')}, "
-                         f"{label} : " + " ; ".join(f"« {text} »" for text in texts) + ".")
+            infos.append(f"Page {number}: {ocr_core.plural(len(texts), 'line dropped', 'lines dropped')}, "
+                         f"{label}: " + "; ".join(f"“{text}”" for text in texts) + ".")
     if not page.items:
-        warnings.append(f"Page {number} : aucun texte reconnu (page blanche ou image seule).")
+        warnings.append(f"Page {number}: no text recognised (blank page or picture only).")
     elif page.mean_score and page.mean_score < ocr_layout.LOW_PAGE_SCORE:
-        warnings.append(f"Page {number} : reconnaissance peu fiable (confiance moyenne "
-                        f"{round(page.mean_score * 100)} %) ; vérifier le texte de cette page.")
+        warnings.append(f"Page {number}: unreliable recognition (mean confidence "
+                        f"{round(page.mean_score * 100)}%); check the text of this page.")
     return infos, warnings
 
 
@@ -1470,11 +1471,11 @@ def removed_lines_summary(removed, limit=5):
         if kind == "number" and len(groups) > limit:
             continue  # page numbers are counted already; the other lines matter more
         where = _page_list(numbers) if len(numbers) > 1 else f"page {numbers[0]}"
-        shown.append(f"« {text} » ({where})")
+        shown.append(f"“{text}” ({where})")
     others = len(groups) - len(shown[:limit])
-    message = "Texte retiré : " + " ; ".join(shown[:limit])
+    message = "Text removed: " + "; ".join(shown[:limit])
     if others > 0:
-        message += f" ; et {ocr_core.plural(others, 'autre ligne', 'autres lignes')} (liste complète dans le JSON)"
+        message += f"; and {ocr_core.plural(others, 'other line')} (full list in the JSON)"
     return [message + "."]
 
 
@@ -1544,28 +1545,28 @@ def check_job(source, output, args):
     """Checks before any work (input, output folder and file, tools, LLM
     model); creates the --output-dir folder.  Returns the input kind."""
     if not source.is_file():
-        raise PipelineError(f"Fichier introuvable : {source}")
+        raise PipelineError(f"File not found: {source}")
     if output == source:
-        raise PipelineError("Le fichier de sortie serait le document lui-même ; choisis un autre nom.")
+        raise PipelineError("The output file would be the document itself; choose another name.")
     if not output.parent.exists() and args.output_dir:
         try:  # --output-dir names a folder to fill: created like « mkdir -p »
             output.parent.mkdir(parents=True, exist_ok=True)
         except OSError as error:
-            raise PipelineError(f"Impossible de créer le dossier de sortie {output.parent} "
+            raise PipelineError(f"The output folder {output.parent} cannot be created "
                                 f"({error.strerror or error}).") from None
     if not output.parent.is_dir():
-        raise PipelineError(f"Le dossier {output.parent} n'existe pas. "
-                            "Choisis un dossier existant (option --output ou --output-dir).")
+        raise PipelineError(f"The folder {output.parent} does not exist. "
+                            "Choose an existing folder (option --output or --output-dir).")
     if not os.access(output.parent, os.W_OK):
-        raise PipelineError(f"Impossible d'écrire dans le dossier {output.parent} (lecture seule ?). "
-                            "Choisis un autre dossier de sortie (option --output-dir).")
+        raise PipelineError(f"The folder {output.parent} cannot be written to (read-only?). "
+                            "Choose another output folder (option --output-dir).")
     if output.exists() and not output.is_file():
-        raise PipelineError(f"{output} existe et n'est pas un fichier : impossible d'y écrire le texte.")
+        raise PipelineError(f"{output} exists and is not a file: the text cannot be written there.")
     if output.exists() and not args.overwrite:
-        raise PipelineError(f"Le fichier {output} existe déjà (option --overwrite pour le remplacer).")
+        raise PipelineError(f"The file {output} already exists (option --overwrite to replace it).")
     kind = input_kind(source)
     if kind is None:
-        raise PipelineError(f"{source.name} n'est ni un PDF ni une image (PNG, JPEG, TIFF, BMP, WEBP).")
+        raise PipelineError(f"{source.name} is neither a PDF nor an image (PNG, JPEG, TIFF, BMP, WEBP).")
     check_tools()
     if args.model is not None:
         args.model = check_model(args.model)
@@ -1575,7 +1576,7 @@ def check_job(source, output, args):
 def read_stage(job, report, engine):
     """1. Pages of the document, text layer and pages to read by the OCR."""
     args, source = job.args, job.source
-    report.stage(1, job.stages, "Lecture du document")
+    report.stage(1, job.stages, "Reading the document")
     layer_logs, layer_warnings = [], []
     if job.kind == "PDF":
         job.pages, job.password = open_pdf(source, args.password)
@@ -1586,19 +1587,19 @@ def read_stage(job, report, engine):
     else:
         job.images = image_pages(source, job.work)
         job.pages = len(job.images)
-    report.log(f"{'PDF' if job.kind == 'PDF' else 'Image ' + job.kind} : {source.name} — "
+    report.log(f"{'PDF' if job.kind == 'PDF' else job.kind + ' image'}: {source.name} — "
                f"{ocr_core.plural(job.pages, 'page')}")
-    report.log(f"Résultat : {job.output}")
+    report.log(f"Result: {job.output}")
     for message in layer_logs:
         report.log(message)
     for message in layer_warnings:
         report.warn(message)
     if job.from_text:
         which = "" if len(job.from_text) == job.pages else f" ({_page_list(job.from_text)})"
-        report.log(f"Texte du PDF utilisé tel quel pour {ocr_core.plural(len(job.from_text), 'page')}{which} "
-                   "(page numérique : pas d'OCR nécessaire).")
+        report.log(f"Text of the PDF used as it is for {ocr_core.plural(len(job.from_text), 'page')}{which} "
+                   "(born-digital: no OCR needed).")
     job.scanned = [n for n in range(1, job.pages + 1) if n not in job.from_text]
-    report.log("Correction LLM : " + (args.model if job.use_llm else "aucune"))
+    report.log("LLM correction: " + (args.model if job.use_llm else "none"))
     report.total = (len(job.scanned) * (WEIGHT_RENDER + WEIGHT_PADDLE) + len(job.from_text) * WEIGHT_TEXT_PAGE
                     + job.pages * (WEIGHT_LAYOUT + (WEIGHT_LLM if job.use_llm else 0))
                     + (WEIGHT_PADDLE_INIT if job.scanned and not engine.started else 0))
@@ -1612,9 +1613,9 @@ def read_stage(job, report, engine):
 
 def recognition_stage(job, report, engine):
     """2. The scanned pages read by PaddleOCR, very noisy ones cleaned first."""
-    report.stage(2, job.stages, "Reconnaissance du texte (PaddleOCR)")
+    report.stage(2, job.stages, "Recognising the text (PaddleOCR)")
     if not job.scanned:
-        report.log("Aucune page à reconnaître.")
+        report.log("No page to recognise.")
     for n in job.scanned:
         recognise_page(job, n, report, engine)
     job.raw_pages = [r if r is not None else {"texts": [], "scores": [], "boxes": []} for r in job.raw_pages]
@@ -1628,7 +1629,7 @@ def recognise_page(job, n, report, engine):
         job.resolutions[n] = DPI if job.kind == "PDF" else image_dpi(job.source, n)  # the page copy has lost it
         grain, specks = page_noise(image, job.resolutions[n])
     except (ImportError, OSError, ValueError) as exc:  # not measurable: PaddleOCR will say why
-        print(f"Bruit de la page {n} non mesuré : {exc}", file=sys.stderr)
+        print(f"Noise of page {n} not measured: {exc}", file=sys.stderr)
         grain, specks = 0.0, 0.0
     cleaned = noisy_page(grain, specks)
     if cleaned:
@@ -1647,22 +1648,22 @@ def recognise_page(job, n, report, engine):
     job.raw_pages[n - 1] = raw
     job.save_raw(n, raw)
     if raw.get("median"):
-        report.log(f"Page {n}/{job.pages} lue en {format_seconds(raw['seconds'])} ; image très bruitée "
-                   f"(grain {french_number(grain)}, {french_number(specks)} points isolés pour "
-                   "10 000 pixels), nettoyée au préalable par un filtre médian 3 × 3.")
+        report.log(f"Page {n}/{job.pages} read in {format_seconds(raw['seconds'])}; very noisy image "
+                   f"(grain {format_number(grain)}, {format_number(specks)} isolated dots per "
+                   "10,000 pixels), cleaned beforehand by a 3 × 3 median filter.")
     else:
-        report.log(f"Page {n}/{job.pages} lue en {format_seconds(raw['seconds'])}.")
+        report.log(f"Page {n}/{job.pages} read in {format_seconds(raw['seconds'])}.")
     report.advance(WEIGHT_PADDLE)
 
 
 def layout_stage(job, report, engine):
     """3. Layout of the pages, text layers compared, lost list numbers read
     again, notes on each page.  Returns ``(checker, texts, removed lines)``."""
-    report.stage(3, job.stages, "Mise en page (colonnes, paragraphes, listes, tableaux)")
+    report.stage(3, job.stages, "Laying out (columns, paragraphs, lists, tables)")
     checker = SpellChecker()
     if not checker.available:
-        report.warn("Dictionnaires indisponibles (sudo apt install enchant-2 hunspell-fr hunspell-en-us) : "
-                    "les mots coupés en fin de ligne sont recollés sans vérification.")
+        report.warn(f"Dictionaries not available ({ocr_system.install_hint('dictionaries')}): "
+                    "words cut at a line end are joined without a check.")
     known = checker.known_words if checker.available else None
     analysed, texts = ocr_core.build_pages(job.raw_pages, known, markdown=job.args.markdown)
     adopt_text_layers(job, report, known, analysed, texts)
@@ -1679,16 +1680,16 @@ def layout_stage(job, report, engine):
         for message in warnings:
             report.warn(message)
         report.advance(WEIGHT_LAYOUT)
-    report.log(f"Retirés : {ocr_core.plural(len(removed) - numbers, 'en-tête ou pied de page', 'en-têtes ou pieds de page')}, "
-               f"{ocr_core.plural(numbers, 'numéro de page', 'numéros de page')}.")
+    report.log(f"Removed: {ocr_core.plural(len(removed) - numbers, 'header or footer', 'headers or footers')}, "
+               f"{ocr_core.plural(numbers, 'page number')}.")
     for message in removed_lines_summary(removed):
         report.log(message)
     for index, missing in ocr_layout.numbering_gaps(analysed):
-        listed = ", ".join(f"« {n}. »" for n in missing)
-        report.warn(f"Page {index + 1} : la liste numérotée saute {listed} (numéro{'s' if len(missing) > 1 else ''} "
-                    "peut-être perdu par l'OCR) ; vérifier ce passage.")
+        listed = ", ".join(f"“{n}.”" for n in missing)
+        report.warn(f"Page {index + 1}: the numbered list skips {listed} (number{'s' if len(missing) > 1 else ''} "
+                    "perhaps lost by the OCR); check this passage.")
     if not any(t.strip() for t in texts):
-        raise PipelineError("Aucun texte n'a été reconnu dans le document.")
+        raise PipelineError("No text was recognised in the document.")
     return checker, texts, removed
 
 
@@ -1701,19 +1702,19 @@ def adopt_text_layers(job, report, known, analysed, texts):
         with_layer = job.raw_pages[:n - 1] + [job.text_pages[n - 1]] + job.raw_pages[n:]
         layer_analysed, layer_texts = ocr_core.build_pages(with_layer, known, markdown=markdown)
         share = layer_agreement(layer_texts[n - 1], texts[n - 1])
-        percent = french_number(100 * share).removesuffix(",0")
+        percent = format_number(100 * share).removesuffix(".0")
         if share >= LAYER_AGREEMENT:  # this page only: the others keep their reading
             job.raw_pages[n - 1], analysed[n - 1], texts[n - 1] = with_layer[n - 1], layer_analysed[n - 1], \
                 layer_texts[n - 1]
             job.from_text.add(n)
             job.scanned.remove(n)
-            report.log(f"Page {n} : texte intégré repris tel quel : il concorde à {percent} % avec la "
-                       "lecture de l'OCR (page numérique posée sur une image de fond).")
+            report.log(f"Page {n}: embedded text used as it is: it agrees at {percent}% with the "
+                       "reading of the OCR (digital page drawn on a background image).")
         else:
-            report.warn(f"Page {n} : image pleine page dont le texte intégré diffère de la lecture de "
-                        f"l'OCR (concordance {percent} % : tampon, OCR d'un copieur ou d'un logiciel) ; "
-                        "la lecture de l'OCR est gardée (en ligne de commande, --text-layer use reprend "
-                        "le texte intégré).")
+            report.warn(f"Page {n}: full-page image whose embedded text differs from the reading of "
+                        f"the OCR (agreement {percent}%: stamp, OCR of a copier or of a program); "
+                        "the reading of the OCR is kept (on the command line, --text-layer use takes "
+                        "the embedded text).")
 
 
 def recover_lost_numbers(job, report, engine, known, analysed, texts):
@@ -1736,8 +1737,8 @@ def recover_lost_numbers(job, report, engine, known, analysed, texts):
 
     recovered = recover_list_numbers(areas, job.raw_pages, page_image, engine.predict, job.work)
     for number, token in recovered:
-        report.log(f"Page {number} : numéro de liste « {token} » retrouvé par une seconde lecture, "
-                   "à pleine résolution, de la marge de la liste.")
+        report.log(f"Page {number}: list number “{token}” found by a second reading, "
+                   "at full resolution, of the margin of the list.")
     if not recovered:
         return analysed, texts
     for n in sorted({number for number, _token in recovered}):
@@ -1748,15 +1749,15 @@ def recover_lost_numbers(job, report, engine, known, analysed, texts):
 def write_stage(job, report, texts, removed, total_applied, started):
     """Last stage: pages joined, leftover footers removed, file written."""
     args, output = job.args, job.output
-    report.stage(job.stages, job.stages, "Assemblage et écriture du fichier")
+    report.stage(job.stages, job.stages, "Assembling and writing the file")
     document = ocr_core.join_pages(texts, marker=args.page_marker, markdown=args.markdown)
     document, leftovers = ocr_core.remove_footer_lines(document)
     for line in leftovers:
-        report.warn(f"Pied de page résiduel retiré : {line.strip()}")
+        report.warn(f"Leftover footer removed: {line.strip()}")
     if not document.strip():
-        raise PipelineError("Le texte final est vide.")
+        raise PipelineError("The final text is empty.")
     if output.exists() and not args.overwrite:
-        raise PipelineError(f"Le fichier {output} a été créé pendant le traitement ; il n'est pas remplacé.")
+        raise PipelineError(f"The file {output} was created during the conversion; it is not replaced.")
     numbers = sum(1 for line in removed if line["kind"] == "number")
     extra = {}
     if job.cache is not None:  # the bench's cache served: the seconds are no measure of speed
@@ -1779,32 +1780,32 @@ def write_stage(job, report, texts, removed, total_applied, started):
 
 def llm_step(model, texts, checker, report, work, total_stages):
     """Targeted LLM corrections; returns ``(texts, applied count)``."""
-    report.stage(4, total_stages, f"Corrections OCR par le LLM ({model})")
+    report.stage(4, total_stages, f"Correcting the text with the LLM ({model})")
     if not checker.available:
-        report.warn("Dictionnaires indisponibles (sudo apt install enchant-2 hunspell-fr hunspell-en-us) : "
-                     "corrections LLM impossibles à cibler, étape sautée.")
+        report.warn(f"Dictionaries not available ({ocr_system.install_hint('dictionaries')}): "
+                    "the LLM corrections have no target, step skipped.")
         report.advance(WEIGHT_LLM * len(texts))
         return texts, 0
-    report.log("Dictionnaires : " + ", ".join(checker.dictionaries)
-               + " (seuls les mots qu'ils ne connaissent pas peuvent être corrigés).")
+    report.log("Dictionaries: " + ", ".join(checker.dictionaries)
+               + " (only the words they do not know can be corrected).")
     suspects = []
     for text in texts:
         unknown = checker.unknown(ocr_core.words_of(text)) if text.strip() else set()
         suspects.append(ocr_core.suspicious_words(text, unknown or set()))
     prompts = [ocr_core.build_prompt(t, w) for t, w in zip(texts, suspects) if w]
     num_ctx = ocr_core.context_size_for(prompts, NUM_PREDICT)
-    report.log(f"Mots inconnus des dictionnaires : {sum(len(w) for w in suspects)} ; seuls leurs passages "
-               f"sont soumis au modèle (contexte {num_ctx} jetons).")
+    report.log(f"Words unknown to the dictionaries: {sum(len(w) for w in suspects)}; only their passages "
+               f"are sent to the model (context of {num_ctx} tokens).")
     result, total_applied, llm_enabled = [], 0, True
     for page, (text, words) in enumerate(zip(texts, suspects), 1):
         if not llm_enabled or not words:
             if llm_enabled and text.strip():
-                report.log(f"Page {page}/{len(texts)} : aucun mot suspect, pas d'appel au modèle.")
+                report.log(f"Page {page}/{len(texts)}: no suspicious word, model not called.")
             result.append(text)
             report.advance(WEIGHT_LLM)
             continue
-        report.log(f"Page {page}/{len(texts)} : {ocr_core.plural(len(words), 'mot suspect', 'mots suspects')} "
-                   f"soumis à {model}…")
+        report.log(f"Page {page}/{len(texts)}: {ocr_core.plural(len(words), 'suspicious word')} "
+                   f"sent to {model}…")
         page_started = time.monotonic()
         try:
             corrected, applied, rejected, problem = correct_page(model, text, words, num_ctx, checker)
@@ -1812,24 +1813,24 @@ def llm_step(model, texts, checker, report, work, total_stages):
             # Model unusable, Ollama stopped, out of memory, time-out,
             # truncated answer: the next pages would fail the same way.
             if not isinstance(exc, ocr_ollama.OllamaError):
-                exc = f"erreur inattendue du LLM ({type(exc).__name__} : {exc})"
+                exc = f"unexpected error of the LLM ({type(exc).__name__}: {exc})"
             corrected, applied, rejected, problem = text, [], [], None
             llm_enabled = False
-            report.warn(f"Page {page} : {exc}. Texte conservé sans correction ; "
-                        "corrections LLM abandonnées pour les pages suivantes.")
+            report.warn(f"Page {page}: {exc}. Text kept without correction; "
+                        "LLM corrections given up for the following pages.")
         if problem:
-            report.warn(f"Page {page} : réponse du modèle inutilisable ({problem}). Texte conservé.")
+            report.warn(f"Page {page}: unusable answer from the model ({problem}). Text kept.")
         for item in applied:
-            report.log(f"    « {item['find']} » → « {item['replace']} »")
+            report.log(f"    “{item['find']}” → “{item['replace']}”")
         for item in rejected:  # technical log only
-            print(f"Page {page} : proposition écartée ({item['reason']}) : "
+            print(f"Page {page}: suggestion refused ({item['reason']}): "
                   f"{item['find']!r} → {item['replace']!r}", file=sys.stderr)
         (work / f"page-{page:04d}-corrections.json").write_text(
             json.dumps({"words": words, "applied": applied, "rejected": rejected}, ensure_ascii=False, indent=2),
             encoding="utf-8")
         total_applied += len(applied)
-        report.log(f"Page {page}/{len(texts)} : {ocr_core.plural(len(applied), 'correction appliquée', 'corrections appliquées')}, "
-                   f"{ocr_core.plural(len(rejected), 'écartée')} ({format_seconds(time.monotonic() - page_started)}).")
+        report.log(f"Page {page}/{len(texts)}: {ocr_core.plural(len(applied), 'correction')} applied, "
+                   f"{len(rejected)} refused ({format_seconds(time.monotonic() - page_started)}).")
         result.append(corrected)
         report.advance(WEIGHT_LLM)
     return result, total_applied
@@ -1853,44 +1854,44 @@ def prune_old_workdirs(max_age_days=7):
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(
-        description="Document numérisé (PDF ou image) → texte : PaddleOCR, mise en page, correction LLM facultative.")
-    parser.add_argument("inputs", nargs="*", metavar="FICHIER", help="PDF ou images (PNG, JPEG, TIFF…) à convertir")
+        description="Scanned document (PDF or image) → text: PaddleOCR, layout, optional LLM correction.")
+    parser.add_argument("inputs", nargs="*", metavar="FILE", help="PDFs or images (PNG, JPEG, TIFF…) to convert")
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--model", help="modèle Ollama pour corriger les mots inconnus des dictionnaires (ex. gemma3:4b)")
-    group.add_argument("--no-llm", action="store_true", help="aucune correction LLM (par défaut)")
-    parser.add_argument("--output", help="fichier de sortie (un seul fichier en entrée)")
-    parser.add_argument("--output-dir", help="dossier de sortie (défaut : le dossier de chaque document)")
-    parser.add_argument("--overwrite", action="store_true", help="remplacer un fichier de sortie existant")
-    parser.add_argument("--markdown", action="store_true", help="sortie Markdown (.md) : titres, listes, tableaux")
+    group.add_argument("--model", help="Ollama model that corrects the words unknown to the dictionaries (e.g. gemma3:4b)")
+    group.add_argument("--no-llm", action="store_true", help="no LLM correction (default)")
+    parser.add_argument("--output", help="output file (with a single input file)")
+    parser.add_argument("--output-dir", help="output folder (default: the folder of each document)")
+    parser.add_argument("--overwrite", action="store_true", help="replace an existing output file")
+    parser.add_argument("--markdown", action="store_true", help="Markdown output (.md): headings, lists, tables")
     parser.add_argument("--page-marker", choices=ocr_core.PAGE_MARKERS, default="line",
-                        help="séparation des pages : ligne « === Page n/m === » (défaut), saut de page "
-                             "(formfeed) ou aucune")
+                        help="page separation: a line “=== Page n/m ===” (default), a form feed "
+                             "(formfeed) or nothing (none)")
     parser.add_argument("--text-layer", choices=("auto", "use", "ignore"), default="auto",
-                        help="texte déjà présent dans le PDF : repris pour les pages numériques, mais pas pour "
-                             "une page numérisée ni s'il vient d'un OCR précédent (auto, défaut), toujours "
-                             "repris (use) ou ignoré (ignore)")
+                        help="text already present in the PDF: used for born-digital pages, but not for "
+                             "a scanned page nor if it comes from an earlier OCR (auto, default), always "
+                             "used (use) or ignored (ignore)")
     parser.add_argument("--password", default=os.environ.get("OCR_PDF_PASSWORD") or None,
-                        help="mot de passe d'ouverture du PDF (ou variable d'environnement OCR_PDF_PASSWORD)")
-    parser.add_argument("--threads", type=int, help="nombre de fils de calcul de PaddleOCR")
-    parser.add_argument("--raw-dir", help="enregistrer les résultats bruts de PaddleOCR (banc de mesure)")
+                        help="opening password of the PDF (or environment variable OCR_PDF_PASSWORD)")
+    parser.add_argument("--threads", type=int, help="number of PaddleOCR computing threads")
+    parser.add_argument("--raw-dir", help="save the raw results of PaddleOCR (measuring bench)")
     output_mode = parser.add_mutually_exclusive_group()
-    output_mode.add_argument("--json", action="store_true", help="progression en JSON (une ligne par événement)")
-    output_mode.add_argument("--human", action="store_true", help="progression lisible (défaut dans un terminal)")
+    output_mode.add_argument("--json", action="store_true", help="progress as JSON (one line per event)")
+    output_mode.add_argument("--human", action="store_true", help="readable progress (default in a terminal)")
     parser.add_argument("--cleanup-on-error", action="store_true",
-                        help="supprimer aussi le dossier de travail en cas d'erreur")
+                        help="also delete the work folder after an error")
     parser.add_argument("--serve", action="store_true",
-                        help="lire les documents à convertir sur l'entrée standard, une ligne JSON par document "
-                             "({\"input\": …, \"output\": …, \"overwrite\": …, \"password\": …}) : PaddleOCR "
-                             "reste chargé d'un document à l'autre (utilisé par l'interface ; implique --json)")
+                        help="read the documents to convert on standard input, one JSON line per document "
+                             "({\"input\": …, \"output\": …, \"overwrite\": …, \"password\": …}): PaddleOCR "
+                             "stays loaded from one document to the next (used by the interface; implies --json)")
     args = parser.parse_args(argv)
     if args.serve:
         if args.inputs:
-            parser.error("--serve lit les documents sur l'entrée standard : pas de fichier en argument")
+            parser.error("--serve reads the documents on standard input: no file argument")
         args.json, args.human = True, False
     elif not args.inputs:
-        parser.error("indique au moins un fichier à convertir")
+        parser.error("give at least one file to convert")
     if args.output and len(args.inputs) > 1:
-        parser.error("--output ne s'utilise qu'avec un seul fichier ; avec plusieurs, utiliser --output-dir")
+        parser.error("--output works with a single file only; use --output-dir for several")
     return args
 
 
@@ -1915,7 +1916,7 @@ def convert_file(source, args, report, engine, several=False):
     except Exception as exc:  # unexpected: report it, details on stderr
         import traceback
         traceback.print_exc()
-        report.emit("error", message=f"Erreur inattendue : {type(exc).__name__} : {exc}",
+        report.emit("error", message=f"Unexpected error: {type(exc).__name__}: {exc}",
                     workdir=report.kept_workdir)
     return False
 
@@ -1940,7 +1941,7 @@ def serve(args, report, engine):
                 job = json.loads(line)
                 source = Path(str(job["input"])).expanduser().resolve()
             except (ValueError, KeyError, TypeError):
-                report.emit("error", message="Demande illisible (une ligne JSON avec « input » est attendue).")
+                report.emit("error", message="Unreadable request (a JSON line with “input” is expected).")
                 report.emit("idle")
                 continue
             count += 1

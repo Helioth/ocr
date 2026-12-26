@@ -189,7 +189,7 @@ class CachedPipelineTest(unittest.TestCase):
                 served.append((next(e for e in events if e["type"] == "done").get("paddle_cache"),
                                raw.get("paddle_cache")))
                 logs = [e["message"] for e in events if e["type"] == "log"]
-                outputs.append([m for m in logs if not m.startswith(("Résultat", "Page "))])
+                outputs.append([m for m in logs if not m.startswith(("Result", "Page "))])
                 outputs.append(len(log.read_text().splitlines()))
             self.assertEqual(outputs[0], outputs[3])
             self.assertEqual(outputs[0], outputs[6])

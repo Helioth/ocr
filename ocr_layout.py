@@ -1340,10 +1340,10 @@ def _looks_printed(text, words):
 def _garbled_cause(item, words, page_ink):
     """Why the box may not be text of the page, or None (it stays):
 
-    - "verso": its ink is pale (below LIGHT_INK × the ink of the page) and
+    - "show-through": its ink is pale (below LIGHT_INK × the ink of the page) and
       it does not look like printed text (_looks_printed: a line in grey):
       the back of the sheet seen through the paper;
-    - "illisible": without an ink measure, only a box that is plainly no
+    - "unreadable": without an ink measure, only a box that is plainly no
       text: GARBLED_MIN_WORDS words at least, GARBLED_MIXED_SHARE of them
       mixing letters and digits (« a505 1uo9 e9tmo19.2 »), no number the
       page could hold (a postal code, a year, a date).
@@ -1353,11 +1353,11 @@ def _garbled_cause(item, words, page_ink):
     if item.ink is not None and page_ink:
         if item.ink >= LIGHT_INK * page_ink or _looks_printed(item.text, words):
             return None
-        return "verso"
+        return "show-through"
     if len(words) < GARBLED_MIN_WORDS or _PLAUSIBLE_NUMBER.search(item.text):
         return None
     mixed = sum(1 for w in words if _MIXED_TOKEN.search(w))
-    return "illisible" if mixed >= GARBLED_MIXED_SHARE * len(words) else None
+    return "unreadable" if mixed >= GARBLED_MIXED_SHARE * len(words) else None
 
 
 def drop_garbled_boxes(pages, known_words):

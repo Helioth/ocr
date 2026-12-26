@@ -111,18 +111,18 @@ class ApplyCorrectionsTest(unittest.TestCase):
 
     def test_rejections(self):
         cases = {
-            "not a dict": ("x", "pas un objet"),
-            "missing replace": ({"find": "règles"}, "absent ou vide"),
-            "non string": ({"find": "règles", "replace": 3}, "absent ou vide"),
-            "empty find": ({"find": "", "replace": "x"}, "absent ou vide"),
-            "empty replace": ({"find": "règles", "replace": ""}, "absent ou vide"),
-            "identical": ({"find": "règles", "replace": "règles"}, "identiques"),
-            "newline": ({"find": "règles", "replace": "rè\ngles"}, "saut de ligne"),
-            "too long": ({"find": "règles", "replace": "x" * 101}, "plus de 100"),
-            "absent": ({"find": "absent", "replace": "présent"}, "absent du texte"),
-            "not unique": ({"find": "de l'", "replace": "du "}, "pas unique"),
-            "digit changed": ({"find": "art. 12", "replace": "art. 13"}, "nombres"),
-            "digit added": ({"find": "règles", "replace": "règles 2"}, "nombres"),
+            "not a dict": ("x", "not a {find, replace} object"),
+            "missing replace": ({"find": "règles"}, "missing or empty"),
+            "non string": ({"find": "règles", "replace": 3}, "missing or empty"),
+            "empty find": ({"find": "", "replace": "x"}, "missing or empty"),
+            "empty replace": ({"find": "règles", "replace": ""}, "missing or empty"),
+            "identical": ({"find": "règles", "replace": "règles"}, "identical"),
+            "newline": ({"find": "règles", "replace": "rè\ngles"}, "line break"),
+            "too long": ({"find": "règles", "replace": "x" * 101}, "more than 100"),
+            "absent": ({"find": "absent", "replace": "présent"}, "not in the text"),
+            "not unique": ({"find": "de l'", "replace": "du "}, "not unique"),
+            "digit changed": ({"find": "art. 12", "replace": "art. 13"}, "numbers"),
+            "digit added": ({"find": "règles", "replace": "règles 2"}, "numbers"),
         }
         for name, (correction, reason) in cases.items():
             with self.subTest(name):
@@ -136,7 +136,7 @@ class ApplyCorrectionsTest(unittest.TestCase):
         _, applied, rejected = self.apply([{"find": "intclligence", "replace": "intelligence"},
                                            {"find": "intclligence", "replace": "intelligenze"}])
         self.assertEqual((len(applied), len(rejected)), (1, 1))
-        self.assertEqual(rejected[0]["reason"], "find déjà utilisé")
+        self.assertEqual(rejected[0]["reason"], "find already used")
 
     def test_cannot_act_on_text_created_by_a_previous_correction(self):
         # "abc" is unique in the original text; after the first correction
@@ -181,17 +181,17 @@ class OcrPlausibilityTest(unittest.TestCase):
 
     def test_edits_of_correct_text_are_refused(self):
         cases = {
-            ("ouverture", "ouverture."): "ajoute du texte",
-            ("CONTRÔLES DE NIVEAU 1A", "Contrôles de Niveau 1A"): "capitales",
-            ("2F", "2.F"): "ajoute du texte",
+            ("ouverture", "ouverture."): "adds text",
+            ("CONTRÔLES DE NIVEAU 1A", "Contrôles de Niveau 1A"): "capitals",
+            ("2F", "2.F"): "adds text",
             ("d'un", "d’un"): "apostrophe",
-            ("collaborateur", "collaborateurs"): "mot correct",
-            ("Compliance", "de Conformité"): "mot correct",
-            ("de la", "dela"): "mot correct",
-            ("information", "in formation"): "mot correct",
-            ("risques:", "risques :"): "espaces",
-            ("utile;", "utile ;"): "espaces",
-            ("Les risques:", "Les  risques:"): "espaces",
+            ("collaborateur", "collaborateurs"): "correct word",
+            ("Compliance", "de Conformité"): "correct word",
+            ("de la", "dela"): "correct word",
+            ("information", "in formation"): "correct word",
+            ("risques:", "risques :"): "spac",
+            ("utile;", "utile ;"): "spac",
+            ("Les risques:", "Les  risques:"): "spac",
         }
         for (find, replace), reason in cases.items():
             with self.subTest(find=find):
@@ -202,13 +202,13 @@ class OcrPlausibilityTest(unittest.TestCase):
         unknown = self.UNKNOWN | {"FINMA", "SaaS", "l'intclligence"}
         text = "La FINMA exige que chaque collaborateur respecte l'intclligence artificielle et la directive SaaS."
         cases = {
-            ("FINMA exige que chaque collaborateur", "FINMA exige que chaque collaborateurs"): "mot correct",
-            ("l'intclligence artificielle", "l'intelligence humaine"): "mot correct",
-            ("directive SaaS", "SaaS policy"): "supprime du texte",
-            ("SaaS", "Sas"): "nom de marque",
-            ("FINMA", "FINAL"): "sigle",
-            ("l'intclligence", "l'intelligenceX"): "mot inconnu",
-            ("l'intclligence", "l'esprit"): "lettre",
+            ("FINMA exige que chaque collaborateur", "FINMA exige que chaque collaborateurs"): "correct word",
+            ("l'intclligence artificielle", "l'intelligence humaine"): "correct word",
+            ("directive SaaS", "SaaS policy"): "removes text",
+            ("SaaS", "Sas"): "brand name",
+            ("FINMA", "FINAL"): "acronym",
+            ("l'intclligence", "l'intelligenceX"): "word unknown",
+            ("l'intclligence", "l'esprit"): "letter",
         }
         for (find, replace), reason in cases.items():
             with self.subTest(find=find):
@@ -222,21 +222,21 @@ class OcrPlausibilityTest(unittest.TestCase):
         unknown = {"nformation", "sécurit", "bligatoire", "proprcs", "collaborateurlui", "l'intclligence",
                    "rnarché", "el", "intelli", "gence", "altérerlcs"}
         cases = {
-            ("l'information utile", "nformation", "formation"): "milieu d'un mot",
-            ("la sécurité", "sécurit", "sécu"): "milieu d'un mot",
-            ("est obligatoire", "bligatoire", "obligatoire"): "milieu d'un mot",
-            ("les fonds proprcs", "proprcs", "pas propres"): "lettres ajoutées",
-            ("les fonds proprcs", "proprcs", "propres non"): "lettres ajoutées",
-            ("de l'intclligence ici", "l'intclligence", "l'intelligence non humaine"): "lettres ajoutées",
-            ("le collaborateurlui dit", "collaborateurlui", "collaborateur"): "plus d'une lettre",
-            ("le collaborateurlui dit", "collaborateurlui", "collaborateur ne lui"): "lettres ajoutées",
-            ("de l'intclligence ici", "l'intclligence", "l'intelligence."): "ponctuation",
-            ("de l'intclligence, donc", "l'intclligence,", "l'intelligence"): "ponctuation",
-            ("de l'intclligence (voir)", "l'intclligence (voir)", "l'intelligence(voir)"): "espaces autour",
-            ("norme ISO27001 ici", "ISO27001", "ISO 27001"): "espaces",
-            ("en IPv6 ici", "IPv6", "IPv 6"): "espaces",
-            ("en B2B ici", "B2B", "B 2 B"): "espaces",
-            ("chaque collaborateur(s) ici", "collaborateur(s)", "collaborateur (s)"): "espaces",
+            ("l'information utile", "nformation", "formation"): "inside a word",
+            ("la sécurité", "sécurit", "sécu"): "inside a word",
+            ("est obligatoire", "bligatoire", "obligatoire"): "inside a word",
+            ("les fonds proprcs", "proprcs", "pas propres"): "letters added",
+            ("les fonds proprcs", "proprcs", "propres non"): "letters added",
+            ("de l'intclligence ici", "l'intclligence", "l'intelligence non humaine"): "letters added",
+            ("le collaborateurlui dit", "collaborateurlui", "collaborateur"): "more than one letter",
+            ("le collaborateurlui dit", "collaborateurlui", "collaborateur ne lui"): "letters added",
+            ("de l'intclligence ici", "l'intclligence", "l'intelligence."): "punctuation",
+            ("de l'intclligence, donc", "l'intclligence,", "l'intelligence"): "punctuation",
+            ("de l'intclligence (voir)", "l'intclligence (voir)", "l'intelligence(voir)"): "spaces around",
+            ("norme ISO27001 ici", "ISO27001", "ISO 27001"): "spac",
+            ("en IPv6 ici", "IPv6", "IPv 6"): "spac",
+            ("en B2B ici", "B2B", "B 2 B"): "spac",
+            ("chaque collaborateur(s) ici", "collaborateur(s)", "collaborateur (s)"): "spac",
         }
         for (text, find, replace), reason in cases.items():
             with self.subTest(find=find, replace=replace):
@@ -253,14 +253,14 @@ class OcrPlausibilityTest(unittest.TestCase):
                 self.assertEqual(len(applied), 1)
 
     def test_spelling_must_stay_close(self):
-        self.assertIn("trop éloignée", self.check("intclligence", "considérable", unknown=self.UNKNOWN))
+        self.assertIn("too far", self.check("intclligence", "considérable", unknown=self.UNKNOWN))
 
     def test_without_dictionary_only_the_structural_rules_apply(self):
         self.assertIsNone(self.check("collaborateur", "collaborateurs", unknown=None))
-        self.assertIn("invérifiable", self.check("de la", "dela", unknown=None))
-        self.assertIn("invérifiable", self.check("CONTRÔLES DE NIVEAU 1A", "Contrôles de Niveau 1A",
-                                                 unknown=None).replace("capitales", "invérifiable"))
-        self.assertIn("ajoute du texte", self.check("ouverture", "ouverture.", unknown=None))
+        self.assertIn("cannot be checked", self.check("de la", "dela", unknown=None))
+        self.assertIn("cannot be checked", self.check("CONTRÔLES DE NIVEAU 1A", "Contrôles de Niveau 1A",
+                                                 unknown=None).replace("capitals", "cannot be checked"))
+        self.assertIn("adds text", self.check("ouverture", "ouverture.", unknown=None))
 
     def test_words(self):
         self.assertEqual(ocr_core.words_of("l'lA d’un 1.1Fondamentaux C2-02 été"),
@@ -584,9 +584,9 @@ class MiscTest(unittest.TestCase):
                          "*Page 1/2*\n\np1\n\n---\n\n*Page 2/2*\n\np2\n")
 
     def test_plural(self):
-        self.assertEqual([ocr_core.plural(n, "page") for n in (0, 1, 2)], ["0 page", "1 page", "2 pages"])
-        self.assertEqual(ocr_core.plural(3, "correction appliquée", "corrections appliquées"),
-                         "3 corrections appliquées")
+        self.assertEqual([ocr_core.plural(n, "page") for n in (0, 1, 2)], ["0 pages", "1 page", "2 pages"])
+        self.assertEqual(ocr_core.plural(3, "header or footer", "headers or footers"),
+                         "3 headers or footers")
 
     def test_output_path(self):
         self.assertEqual(ocr_core.output_path_for("/a/b/Doc final.pdf"), Path("/a/b/Doc final.txt"))

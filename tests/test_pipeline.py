@@ -72,7 +72,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual([p.name for p in self.folder.iterdir() if p.name.endswith(".part")], [])
         # The journal shows the text removed as headers and footers.
         messages = [e["message"] for e in events if e["type"] == "log"]
-        self.assertIn("Texte retiré : « 1 » (pages 1, 2) ; « C2-Standard-C2-02 » (pages 1, 2).", messages)
+        self.assertIn("Text removed: “1” (pages 1, 2); “C2-Standard-C2-02” (pages 1, 2).", messages)
         self.assertEqual(done["removed"], [{"page": 1, "text": "1", "kind": "number"},
                                            {"page": 1, "text": "C2-Standard-C2-02", "kind": "running"},
                                            {"page": 2, "text": "2", "kind": "number"},
@@ -93,8 +93,8 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("l'IA", text)
         self.assertIn("art. 12", text, "a correction that changes a number must be rejected")
         self.assertIn("règles", text, "a correct word must not be replaced")
-        self.assertTrue(any(e.get("message", "").startswith("Dictionnaires : fr_CH, en_US") for e in events))
-        self.assertIn("proposition écartée (modifierait un mot correct) : 'règles' → 'règle'", err)
+        self.assertTrue(any(e.get("message", "").startswith("Dictionaries: fr_CH, en_US") for e in events))
+        self.assertIn("suggestion refused (would change a correct word): 'règles' → 'règle'", err)
         self.assertIn("intelligence", text)
         self.assertEqual(events[-1]["corrections"], 2)
         self.assertEqual(len(requests), 2)
@@ -123,7 +123,7 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(ollama.requests, [], "a page without unknown word is not sent to the model")
         self.assertEqual(code, 0, err)
         self.assertIn("workflow", self.output.read_text(encoding="utf-8"))
-        self.assertTrue(any("aucun mot suspect" in e.get("message", "") for e in events))
+        self.assertTrue(any("no suspicious word" in e.get("message", "") for e in events))
 
     def test_accent_misread_is_repaired_without_llm(self):
         # The fake dictionaries know every word but these: « lièu » has one known
@@ -134,7 +134,7 @@ class PipelineTest(unittest.TestCase):
                                               FAKE_MISSPELLED=json.dumps(sorted(misspelled)))
         self.assertEqual(code, 0, err)
         self.assertEqual(self.output.read_text(encoding="utf-8"), "Au lieu de la réunion, il est dü.\n")
-        self.assertTrue(any("mot corrigé (accent ou lettre mal lus, d'après les dictionnaires) : lièu → lieu"
+        self.assertTrue(any("word corrected (accent or letter misread, checked in the dictionaries): lièu → lieu"
                             in e.get("message", "") for e in events))
 
     def test_page_turned_by_mistake_is_read_upright(self):
@@ -142,8 +142,8 @@ class PipelineTest(unittest.TestCase):
         # text; read upside down, it gives noise.  A turned page is also read
         # as it is, and the reading with more letters read with confidence wins.
         pages = [["Chiffres clés", "Le tableau ci-dessous compare les dossiers."]]
-        for orientation, note in (("wrong", "lue droite (elle se lit mieux ainsi que tournée de 180°)"),
-                                  ("right", "page tournée de 180° redressée")):
+        for orientation, note in (("wrong", "read upright (it reads better so than turned by 180°)"),
+                                  ("right", "page turned by 180°, set upright")):
             with self.subTest(orientation):
                 code, events, err = self.run_pipeline("--no-llm", "--overwrite", pages=pages,
                                                       FAKE_ORIENTATION=orientation)
@@ -167,7 +167,7 @@ class PipelineTest(unittest.TestCase):
                                                       FAKE_ORIENTATION="right", FAKE_PREDICT_LOG=log)
                 self.assertEqual(code, 0, err)
                 self.assertEqual(len(log.read_text().splitlines()), calls)
-                self.assertTrue(any("page tournée de 180° redressée" in e.get("message", "") for e in events))
+                self.assertTrue(any("page turned by 180°, set upright" in e.get("message", "") for e in events))
 
     def test_very_noisy_page_is_cleaned_before_the_reading(self):
         # A badly damaged scan (150 DPI, grain, specks, JPEG 30) goes through a
@@ -184,13 +184,13 @@ class PipelineTest(unittest.TestCase):
                                                       FAKE_PDFTOPPM_IMAGE=image, FAKE_PREDICT_LOG=log)
                 self.assertEqual(code, 0, err)
                 messages = [e.get("message", "") for e in events if e["type"] == "log"]
-                notes = [m for m in messages if "filtre médian" in m]
+                notes = [m for m in messages if "median filter" in m]
                 read = log.read_text().split()[0]
                 if cleaned:
                     self.assertEqual(len(notes), 1, messages)
-                    self.assertRegex(notes[0], r"^Page 1/1 lue en .* ; image très bruitée \(grain \d+,\d, "
-                                               r"\d+,\d points isolés pour 10 000 pixels\), nettoyée au préalable "
-                                               r"par un filtre médian 3 × 3\.$")
+                    self.assertRegex(notes[0], r"^Page 1/1 read in .*; very noisy image \(grain \d+\.\d, "
+                                               r"\d+\.\d isolated dots per 10,000 pixels\), cleaned beforehand "
+                                               r"by a 3 × 3 median filter\.$")
                     self.assertTrue(read.endswith("-median.ppm"), read)
                 else:
                     self.assertEqual(notes, [])
@@ -207,9 +207,9 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("4. Le tarif est fixé.", self.output.read_text(encoding="utf-8"))
         warnings = [e["message"] for e in events if e.get("level") == "warning"]
-        self.assertIn("Page 1 : la liste numérotée saute « 3. » (numéro peut-être perdu par l'OCR) ; "
-                      "vérifier ce passage.", warnings)
-        self.assertIn("seconde lecture des numéros impossible", err)
+        self.assertIn("Page 1: the numbered list skips “3.” (number perhaps lost by the OCR); "
+                      "check this passage.", warnings)
+        self.assertIn("second reading of the numbers failed", err)
         self.assertEqual(self.workdirs(), [])
         # The count of page numbers removed stays a number (up to 1.1.2 it
         # took the text of this warning, and the interface failed on it).
@@ -227,7 +227,7 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(ollama.requests, [])
         self.assertEqual(code, 0, err)
         warnings = [e["message"] for e in events if e.get("level") == "warning"]
-        self.assertTrue(any("Dictionnaires indisponibles" in w and "étape sautée" in w for w in warnings), warnings)
+        self.assertTrue(any("Dictionaries not available" in w and "step skipped" in w for w in warnings), warnings)
         self.assertIn("Les règles de", self.output.read_text(encoding="utf-8"))
 
     def test_model_name_without_tag(self):
@@ -242,7 +242,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         warnings = [e["message"] for e in events if e.get("level") == "warning"]
         self.assertEqual(len(warnings), 2)
-        self.assertIn("inutilisable", warnings[0])
+        self.assertIn("unusable", warnings[0])
         self.assertIn("intclligence", self.output.read_text(encoding="utf-8"))
 
     def test_ollama_error_stops_llm_but_keeps_document(self):
@@ -267,17 +267,17 @@ class PipelineTest(unittest.TestCase):
         with FakeOllama(models=["autre:1b"]) as ollama:
             code, events, _ = self.run_pipeline("--model", "gemma3:4b", ollama=ollama)
         self.assertEqual(code, 1)
-        self.assertIn("n'est pas installé", events[-1]["message"])
+        self.assertIn("is not installed", events[-1]["message"])
         code, events, _ = self.run_pipeline("--model", "gemma3:4b")
         self.assertEqual(code, 1)
-        self.assertIn("Ollama injoignable", events[-1]["message"])
+        self.assertIn("Ollama cannot be reached", events[-1]["message"])
         self.assertFalse(self.output.exists())
 
     def test_existing_output_requires_overwrite(self):
         self.output.write_text("ancien", encoding="utf-8")
         code, events, _ = self.run_pipeline("--no-llm")
         self.assertEqual(code, 1)
-        self.assertIn("existe déjà", events[-1]["message"])
+        self.assertIn("already exists", events[-1]["message"])
         self.assertEqual(self.output.read_text(encoding="utf-8"), "ancien")
         code, _events, err = self.run_pipeline("--no-llm", "--overwrite")
         self.assertEqual(code, 0, err)
@@ -286,23 +286,23 @@ class PipelineTest(unittest.TestCase):
     def test_output_cannot_be_the_input(self):
         code, events, _ = self.run_pipeline("--no-llm", "--output", str(self.pdf))
         self.assertEqual(code, 1)
-        self.assertIn("document lui-même", events[-1]["message"])
+        self.assertIn("document itself", events[-1]["message"])
 
     def test_invalid_pdf_and_missing_file(self):
         self.pdf.write_bytes(b"not a pdf")
         code, events, _ = self.run_pipeline("--no-llm")
         self.assertEqual(code, 1)
-        self.assertIn("n'est ni un PDF ni une image", events[-1]["message"])
+        self.assertIn("is neither a PDF nor an image", events[-1]["message"])
         self.pdf.unlink()
         code, events, _ = self.run_pipeline("--no-llm")
-        self.assertIn("introuvable", events[-1]["message"])
+        self.assertIn("File not found", events[-1]["message"])
 
     def test_tool_failure_keeps_workdir_and_reports_output(self):
         code, events, _ = self.run_pipeline("--no-llm", FAKE_PDFTOPPM_FAIL=2)
         self.assertEqual(code, 1)
         error = events[-1]
         self.assertEqual(error["type"], "error")
-        self.assertIn("pdftoppm (page 2) a échoué", error["message"])
+        self.assertIn("pdftoppm (page 2) failed", error["message"])
         self.assertIn("fake failure", error["message"])
         self.assertTrue(Path(error["workdir"]).is_dir())
         self.assertTrue((Path(error["workdir"]) / "page-0001.json").is_file(), "page 1 is there for diagnosis")
@@ -313,21 +313,21 @@ class PipelineTest(unittest.TestCase):
         # Nothing to diagnose when the first step fails: no folder left behind.
         code, events, _ = self.run_pipeline("--no-llm", FAKE_PDFTOPPM_FAIL=1)
         self.assertEqual(code, 1)
-        self.assertIn("pdftoppm (page 1) a échoué", events[-1]["message"])
+        self.assertIn("pdftoppm (page 1) failed", events[-1]["message"])
         self.assertIsNone(events[-1]["workdir"])
         self.assertEqual(self.workdirs(), [])
 
     def test_blank_page_is_reported_not_fatal(self):
         code, events, err = self.run_pipeline("--no-llm", pages=[["Page utile"], []])
         self.assertEqual(code, 0, err)
-        self.assertTrue(any("aucun texte" in e.get("message", "") for e in events))
+        self.assertTrue(any("no text recognised" in e.get("message", "") for e in events))
         self.assertEqual(self.output.read_text(encoding="utf-8"),
                          "=== Page 1/2 ===\n\nPage utile\n\n=== Page 2/2 ===\n")
 
     def test_no_text_at_all_is_an_error(self):
         code, events, _ = self.run_pipeline("--no-llm", pages=[[], []])
         self.assertEqual(code, 1)
-        self.assertIn("Aucun texte", events[-1]["message"])
+        self.assertIn("No text was recognised", events[-1]["message"])
 
     def test_cancellation(self):
         process = self.run_pipeline("--no-llm", wait=False, FAKE_PDFTOPPM_SLEEP=30)
@@ -384,14 +384,14 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(len(ollama.requests), 1)
         self.assertEqual(code, 0, err)
         warnings = [e["message"] for e in events if e.get("level") == "warning"]
-        self.assertTrue(any("incomplète" in w for w in warnings), warnings)
+        self.assertTrue(any("Incomplete" in w for w in warnings), warnings)
         self.assertIn("intclligence", self.output.read_text(encoding="utf-8"))
 
     def test_output_path_is_a_folder(self):
         self.output.mkdir()
         code, events, _ = self.run_pipeline("--no-llm", "--overwrite")
         self.assertEqual(code, 1)
-        self.assertIn("n'est pas un fichier", events[-1]["message"])
+        self.assertIn("is not a file", events[-1]["message"])
         self.assertEqual(self.workdirs(), [], "nothing must start")
 
     def test_paddleocr_settings(self):
@@ -445,7 +445,7 @@ class PipelineTest(unittest.TestCase):
             code, events, err = self.run_pipeline(ollama=ollama)
             self.assertEqual(ollama.requests, [])
         self.assertEqual(code, 0, err)
-        self.assertIn("Correction LLM : aucune", [e.get("message") for e in events])
+        self.assertIn("LLM correction: none", [e.get("message") for e in events])
 
     def test_old_workdirs_are_pruned(self):
         old = self.cache / "ocr" / "work" / "20200101-000000-old"
@@ -543,12 +543,12 @@ class PipelineTest(unittest.TestCase):
         code, out, err = self.run_files(str(self.pdf), "--human")
         self.assertEqual(code, 0, err)
         self.assertNotIn('"type"', out)
-        self.assertIn("Étape 2/4 : Reconnaissance du texte (PaddleOCR)", out)
-        self.assertRegex(out, rf"Terminé en \d+ s → {re.escape(str(self.output))} \(2 pages, \d+ caractères\)")
+        self.assertIn("Step 2/4: Recognising the text (PaddleOCR)", out)
+        self.assertRegex(out, rf"Done in \d+ s → {re.escape(str(self.output))} \(2 pages, \d+ characters\)")
         self.pdf.write_bytes(b"pas un PDF")
         code, out, _err = self.run_files(str(self.pdf), "--human", "--overwrite")
         self.assertEqual(code, 1)
-        self.assertIn("Échec : Mon document.pdf n'est ni un PDF ni une image", out)
+        self.assertIn("Failed: Mon document.pdf is neither a PDF nor an image", out)
 
     def test_markdown_and_page_markers(self):
         pages = [["Titre", "Poste      Montant", "Loyer      1'200"], ["Fin du texte."]]
@@ -584,7 +584,7 @@ class PipelineTest(unittest.TestCase):
                                               FAKE_TEXT_LAYER_OCR=1, FAKE_PADDLE_ARGS=record)
         self.assertEqual(code, 0, err)
         self.assertTrue(record.exists())
-        self.assertTrue(any("OCR précédent" in e.get("message", "") for e in events))
+        self.assertTrue(any("earlier OCR" in e.get("message", "") for e in events))
 
     def test_scanned_page_with_a_text_layer_is_read_by_the_ocr(self):
         # A scan stamped by a software, or carrying a copier's invisible
@@ -601,8 +601,8 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(events[-1]["text_layer_pages"], 0)
         warnings = [e["message"] for e in events if e.get("level") == "warning"]
         for n in (1, 2):
-            self.assertTrue(any(w.startswith(f"Page {n} : image pleine page dont le texte intégré diffère de la "
-                                             "lecture de l'OCR") for w in warnings), warnings)
+            self.assertTrue(any(w.startswith(f"Page {n}: full-page image whose embedded text differs from the "
+                                             "reading of the OCR") for w in warnings), warnings)
         # Page by page: a digital page keeps its exact text, the scanned one is read.
         layer = ["Rapport annuel 2025\nLe texte exact de la première page.", "COPIE CONFORME"]
         code, events, err = self.run_pipeline("--overwrite", FAKE_TEXT_LAYER=json.dumps(layer),
@@ -619,7 +619,7 @@ class PipelineTest(unittest.TestCase):
                                               FAKE_TEXT_LAYER=json.dumps(stamp), FAKE_SCANNED_PAGES="[1, 2]")
         self.assertEqual(code, 0, err)
         self.assertIn("COPIE CONFORME", self.output.read_text(encoding="utf-8"))
-        self.assertTrue(any("seul le texte intégré est repris" in e["message"]
+        self.assertTrue(any("only the embedded text is used" in e["message"]
                             for e in events if e.get("level") == "warning"))
 
     def test_digital_page_on_a_background_image_keeps_its_text(self):
@@ -630,10 +630,10 @@ class PipelineTest(unittest.TestCase):
         code, events, err = self.run_pipeline(FAKE_TEXT_LAYER=json.dumps(layer), FAKE_SCANNED_PAGES="[1, 2]")
         self.assertEqual(code, 0, err)
         messages = [e["message"] for e in events if e["type"] == "log"]
-        self.assertIn("Page 2 : texte intégré repris tel quel : il concorde à 100 % avec la lecture de l'OCR "
-                      "(page numérique posée sur une image de fond).", messages)
+        self.assertIn("Page 2: embedded text used as it is: it agrees at 100% with the reading of the OCR "
+                      "(digital page drawn on a background image).", messages)
         warnings = [m for e in events if e.get("level") == "warning" for m in [e["message"]]]
-        self.assertTrue(any(w.startswith("Page 1 : image pleine page dont le texte intégré diffère") for w in warnings))
+        self.assertTrue(any(w.startswith("Page 1: full-page image whose embedded text differs") for w in warnings))
         self.assertFalse(any(w.startswith("Page 2 :") for w in warnings), warnings)
         self.assertEqual(events[-1]["text_layer_pages"], 1)
         text = self.output.read_text(encoding="utf-8")
@@ -650,7 +650,7 @@ class PipelineTest(unittest.TestCase):
         missing = self.folder / "absent" / "texte.txt"
         code, events, err = self.run_pipeline("--no-llm", "--output", str(missing))
         self.assertEqual(code, 1)
-        self.assertIn(f"Le dossier {missing.parent} n'existe pas", events[-1]["message"])
+        self.assertIn(f"The folder {missing.parent} does not exist", events[-1]["message"])
         self.assertNotIn("lecture seule", events[-1]["message"])
 
     def test_short_digital_page_uses_its_text_layer(self):
@@ -666,11 +666,11 @@ class PipelineTest(unittest.TestCase):
     def test_password_protected_pdf(self):
         code, events, err = self.run_pipeline(FAKE_PASSWORD="secret")
         self.assertEqual(code, 1)
-        self.assertIn("protégé par un mot de passe d'ouverture", events[-1]["message"])
+        self.assertIn("protected by an opening password", events[-1]["message"])
         # The French message replaces poppler's: its raw line is not printed.
         self.assertNotIn("Command Line Error", err)
         code, events, err = self.run_pipeline("--password", "faux", FAKE_PASSWORD="secret")
-        self.assertIn("Mot de passe incorrect", events[-1]["message"])
+        self.assertIn("Wrong password", events[-1]["message"])
         self.assertNotIn("Command Line Error", err)
         code, _events, err = self.run_pipeline("--password", "secret", FAKE_PASSWORD="secret")
         self.assertEqual(code, 0, err)
@@ -693,7 +693,7 @@ class PipelineTest(unittest.TestCase):
         code, out, err = self.run_files(str(image), "--json", pages=[["Texte de l'image scannée."]])
         self.assertEqual(code, 0, err)
         self.assertEqual((self.folder / "Scan.txt").read_text(encoding="utf-8"), "Texte de l'image scannée.\n")
-        self.assertIn("Image JPEG : Scan.jpg — 1 page", out)
+        self.assertIn("JPEG image: Scan.jpg — 1 page", out)
 
     def test_noisy_image_is_cleaned_at_its_own_resolution(self):
         # The page copy of an image file has lost its resolution: it is read
@@ -708,7 +708,7 @@ class PipelineTest(unittest.TestCase):
         read, _classifier, size = log.read_text().split()
         self.assertRegex(read, r"page-0001-median\.p[gp]m$")  # grey: PGM
         self.assertEqual(size, "1240x1754")
-        self.assertIn("filtre médian 3 × 3", out)
+        self.assertIn("3 × 3 median filter", out)
 
     def test_sixteen_bit_image_is_scaled_not_clipped(self):
         # 16-bit grey scan: paper 65535, ink 6000.  Clipped to 8 bits, every

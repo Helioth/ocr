@@ -40,11 +40,11 @@ class ClientTest(unittest.TestCase):
             self.assertEqual(ocr_ollama.list_models(host=server.url), ["A:2", "b:1"])
 
     def test_generate_payload(self):
-        with FakeOllama(responses=["réponse"]) as server:
+        with FakeOllama(responses=["answer"]) as server:
             text = ocr_ollama.generate("m:1", "invite", schema={"type": "object"}, num_ctx=8192,
                                        num_predict=100, host=server.url)
             payload = server.requests[0]
-        self.assertEqual(text, "réponse")
+        self.assertEqual(text, "answer")
         self.assertEqual(payload, {"model": "m:1", "prompt": "invite", "stream": False, "think": False,
                                    "options": {"temperature": 0, "num_predict": 100, "num_ctx": 8192},
                                    "format": {"type": "object"}})
@@ -106,7 +106,7 @@ class ClientTest(unittest.TestCase):
 
     def test_truncated_answer(self):
         with FakeOllama(responses=[FakeOllama.TRUNCATED]) as server:
-            with self.assertRaisesRegex(ocr_ollama.OllamaError, "incomplète"):
+            with self.assertRaisesRegex(ocr_ollama.OllamaError, "Incomplete"):
                 ocr_ollama.generate("m", "p", host=server.url)
 
     def test_malformed_host(self):
@@ -117,7 +117,7 @@ class ClientTest(unittest.TestCase):
         with self.assertRaises(ocr_ollama.OllamaError) as caught:
             ocr_ollama.list_models(host="http://127.0.0.1:9", timeout=2)
         self.assertIsNone(caught.exception.status)
-        self.assertIn("injoignable", str(caught.exception))
+        self.assertIn("cannot be reached", str(caught.exception))
 
 
 if __name__ == "__main__":
