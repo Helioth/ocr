@@ -51,7 +51,7 @@ jobs:
             image: archlinux:latest
             install: >-
               pacman -Syu --noconfirm --needed
-              python-gobject gtk3 poppler git enchant hunspell-fr hunspell-en_us
+              python-gobject gtk3 poppler git enchant hunspell hunspell-fr hunspell-en_us
               xorg-server-xvfb xorg-xauth desktop-file-utils procps-ng which python-numpy python-pillow
           - name: openSUSE Tumbleweed
             image: opensuse/tumbleweed

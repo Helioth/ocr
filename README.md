@@ -84,7 +84,7 @@ sudo apt install python3-gi gir1.2-gtk-3.0 python3-venv poppler-utils git enchan
 sudo dnf install python3-gobject gtk3 poppler-utils git enchant2 hunspell-fr hunspell-en-US
 
 # Arch Linux
-sudo pacman -S python-gobject gtk3 poppler git enchant hunspell-fr hunspell-en_us
+sudo pacman -S python-gobject gtk3 poppler git enchant hunspell hunspell-fr hunspell-en_us
 
 # openSUSE
 sudo zypper install python3-gobject python3-gobject-Gdk typelib-1_0-Gtk-3_0 poppler-tools git enchant-tools myspell-fr_FR myspell-en_US
@@ -156,9 +156,7 @@ The technical log of the last batch is `~/.cache/ocr/last-run.log`. It can hold 
 | System | Status | What was checked |
 | --- | --- | --- |
 | Linux Mint 22.3, Cinnamon, x86-64 | **Tested** | daily use, real PaddleOCR, whole test suite |
-| Fedora 45 | **Expected to work** | installer and test suite (window included) in a container, with a stand-in for PaddleOCR; the tests that need numpy and Pillow were not run there |
-| openSUSE Tumbleweed | **Expected to work** | installer and the tests that need neither a window nor numpy and Pillow, in a container |
-| Debian 13, Ubuntu 24.04 and 26.04, Arch Linux | **Expected to work** | nothing yet beyond the package names |
+| Debian 13, Ubuntu 24.04 and 26.04, Fedora, Arch Linux, openSUSE Tumbleweed | **Tested without PaddleOCR** | installer and whole test suite, window included, in a container after every change ([results](https://github.com/Helioth/ocr/actions/workflows/tests.yml)); a stand-in replaces PaddleOCR |
 | Linux Mint MATE and Xfce, other GTK or Qt desktops, Wayland | **Expected to work** | nothing yet; the application uses only GTK 3 and freedesktop conventions |
 | Python 3.14 or newer as the only Python | **Partially supported** | the window works, PaddleOCR needs an older Python beside it |
 | ARM computers | **Unknown** | nothing |

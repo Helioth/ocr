@@ -33,7 +33,7 @@ PACKAGE_MANAGERS = {
     "pacman": ("sudo pacman -S", {
         "gtk": "python-gobject gtk3",
         "poppler": "poppler",
-        "enchant": "enchant",
+        "enchant": "enchant hunspell",  # optional for enchant there, but it cannot read a dictionary without it
         "french": "hunspell-fr",
         "english": "hunspell-en_us",
         "git": "git",

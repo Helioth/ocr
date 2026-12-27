@@ -2,6 +2,11 @@
 
 The versions before 1.2.0 were written for private use, with a French interface. Their entries are summarised here; the measurements are in `bench/README.md` and the original notes, in French, are in the Git history.
 
+## 1.3.1 — 2026-12-27
+
+- **Arch Linux: dictionaries found.** `hunspell` was missing from the packages to install. Without it enchant opens no dictionary, so words cut at a line end were joined without one.
+- **Tests on six distributions.** Every change is now tested on Debian 13, Ubuntu 24.04 and 26.04, Fedora, Arch Linux and openSUSE Tumbleweed.
+
 ## 1.3.0 — 2026-12-26
 
 **Documents in English.** Up to now the French rules were applied to every document, and they damaged correct English words: “cross-cut” became “cross-eut”, “part-time” became “part-tine”.

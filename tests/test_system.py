@@ -23,7 +23,7 @@ class InstallHintTest(unittest.TestCase):
         for manager, expected in (
                 ("apt", "sudo apt install enchant-2 hunspell-fr hunspell-en-us"),
                 ("dnf", "sudo dnf install enchant2 hunspell-fr hunspell-en-US"),
-                ("pacman", "sudo pacman -S enchant hunspell-fr hunspell-en_us"),
+                ("pacman", "sudo pacman -S enchant hunspell hunspell-fr hunspell-en_us"),
                 ("zypper", "sudo zypper install enchant-tools myspell-fr_FR myspell-en_US")):
             with self.subTest(manager), only(manager):
                 self.assertEqual(ocr_system.package_manager(), manager)
